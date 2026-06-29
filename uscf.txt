@@ -1,0 +1,3289 @@
+<?php
+
+# pb.php - postbrowse
+#
+# November 2003, MN (complete redesign)
+#
+#    Requires DB.php module be compiled into PHP for the proper database(s)
+#
+
+##### MAIN PROGRAM
+
+#
+# who am I?  Get application name from basename of URL
+#
+
+$fullappname = $_SERVER[PHP_SELF];
+$appname = basename($_SERVER[PHP_SELF],'.php');
+$debug = $_POST[DEBUG];
+$debug = 'N';
+
+session_start();
+if (!session_is_registered('counter')) {
+   session_register('counter');
+   session_register('logout');
+   $_SESSION[counter] = 1;
+   $_SESSION[logout] = 0;
+   $counter = $_SESSION[counter];
+
+}
+else {
+   $_SESSION[counter]++;
+   $counter = $_SESSION[counter];
+}
+
+$status='';
+$datastatus = '';
+$debugheaders = '';
+$searchblocks = 0;
+$record_lock = 'N';
+
+$debugheaders = "before:" . serialize($_COOKIE);
+
+#var_dump($_POST);
+
+# clean up escaped single and double quotes from web form fields
+foreach ($_POST as $key=>$val) {
+   $_POST[$key] = ereg_replace("\\\\'","'",
+   ereg_replace('\\\\"','"',$val));
+   #if (!is_numeric($_POST[$key])) {
+   #   #eliminate periods in non-numeric fields
+   #   $_POST[$key] = ereg_replace("\.","",$_POST[$key]);
+   #}
+
+}
+
+$mode = trim($_POST[mode]);
+$_POST[goto_extn] = 'None';
+#echo "<br>mode= $mode <br>";
+if ($mode == 'Log Out' && $_SESSION[logout] == 0) {
+   $debugheaders = $debugheaders .  "<br>logging out $counter";
+   #session_destroy();
+   #setcookie($appname . session_id(), "logout");
+   #setcookie('test cookie', "logout");
+   #$_COOKIE[$appname . session_id()] = 'logout';
+   $_SERVER['PHP_AUTH_USER'] = 'logout';
+   #$mode = "foobar";
+   #$_POST[mode] = 'foobar';
+   $_SESSION[logout] =1;
+}
+
+require_once('DB.php');
+require_once('clean_string.php');
+require_once('pb_password.php');
+
+$debugheaders = $debugheaders . "<br>after:" . serialize($_COOKIE);
+
+$_SESSION[logout]=0;
+
+#var_dump($pb_user);
+
+$permission_level = max(0,substr($app_perm,1,1));
+
+#
+#put out HTML headers now, rest of screen painting comes later
+#
+
+
+
+echo "<html>";
+
+#include('./navbars/header1.php');
+
+echo "<head>";
+#echo "<meta http-equiv='Expires' CONTENT='0'>\n";
+#echo "<meta http-equiv='Cache-Control' CONTENT='no-cache'>\n";
+#echo "<meta http-equiv='Pragma' CONTENT='no-cache'>\n";
+echo "<title>";
+echo $pb_app[pb_app_descr];
+echo "</title>\n";
+
+echo "
+ <script type='text/javascript'>
+ <!--
+ function enterHandler (event) {
+
+     if (window.event) event = window.event;
+     var key = event.keyCode ? event.keyCode : event.which ?  event.which : event.charCode;
+     var field = event.target? event.target : event.srcElement;
+
+     if (key == 13) {
+         for (var i = 0; i < field.form.elements.length; i++) {
+             if (field == field.form.elements[i]) {
+                 break;
+             }
+         }
+         field.form.elements[i+1].focus();
+         return false;
+     }
+     else {
+         return true;
+     }
+ }
+function do_submit() {
+   document.pbform.submit();
+}
+ 
+function do_newfield() {
+   alert ('newfield');
+   on_newfield = true;
+}
+ 
+ // -->
+ </script>
+";
+
+echo "</head>\n";
+
+$screencolor = $pb_app[pb_app_defaultcolor];
+
+if (strlen($screencolor) == 0) $screencolor = 'CCDDFF';
+#$screencolor = '00FF00';
+$top_fmt = $pb_app[pb_app_format1];
+$bot_format = $pb_app[pb_app_format2];
+if (strlen($top_fmt) > 0) {
+   include ($top_fmt);
+}
+else {
+   echo "<body ";
+
+   echo " onload=init_any_fields();";
+   echo " bgcolor=" . $screencolor . ">";
+
+   #echo ' BACKGROUND="./pics/1600nav2.gif" LINK="#0000FF" VLINK="#800080" ';
+   #echo ' TEXT="#000000" TOPMARGIN=0 LEFTMARGIN=0 MARGINWIDTH=0 MARGINHEIGHT=0>';
+   #echo ' <TABLE CELLPADDING=0 CELLSPACING=0 BORDER=0 WIDTH=200% height="100%" >';
+   #echo ' <td  WIDTH=118';
+   #echo '  height=130>';
+   #echo ' <IMG HEIGHT=130 WIDTH=112 SRC="./pics/uscflogo_wide.GIF" >';
+   #echo ' </td><td WIDTH=800>';
+
+}
+#echo '<script language="JavaScript">
+#javascript:window.history.forward(1);
+#</script>';
+
+
+$level = $_POST[sv_level];
+$newlevel = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+if ($permission_level > 9)
+echo "<h4 align='right'> TEST VERSION $pb_user[pb_user_comment] level=$level 
+newlevel=$newlevel app=$pb_app[pb_app_number] $permission_level $app_perm $timeout </h4>";
+$hr_needed='N';
+#var_dump($_SESSION);
+echo "\n";
+
+if ($debug1 == "Y") {
+   echo "<br>";
+   echo $debugheaders;
+}
+if ($debug == "Y") {
+   echo "<br>";
+   #var_dump($_COOKIE);
+   echo "<br>";
+   #var_dump($_SERVER);
+}
+
+#echo "<br>";
+$x=debug_out($debugheaders);
+#echo "<br> perm = $app_perm";
+#echo "<br> connect = $pb_user[pb_user_connect]";
+
+$appnumber = $pb_app[pb_app_number]; # allow multiple calls to the same app
+if ($debug == "Y") echo "<br>app=", $appnumber, "<br>";
+
+
+#
+# get parameters (if any) from previous iteration
+#
+
+#var_dump($_POST);
+if (strlen($mode) > 0) {
+   $fullcommand = ereg_replace("\^","'",$_POST[ereg_replace(" ","_",$mode) . "_command"]);
+   #echo "<br>fullcommand=$fullcommand";
+   $commands = explode(" ",$fullcommand, 2);
+   $command = trim($commands[0]);
+}
+if (substr($_POST[ereg_replace(" ","_",$mode) . "_key"],0,5) == "//KEY" ) {
+   #this is a key record, convert it into a key lookup
+   $command = $_POST[ereg_replace(" ","_",$mode) . "_key"];
+   #echo "<br> $command <br>";
+   $fullcommand = $_POST[ereg_replace(" ","_",$command) . "_command"];
+   $commands = explode(" ",$fullcommand, 2);
+}
+
+
+if (count($_POST) <= 1) {
+   # no $_POST data, must be initial call, set up any defaults
+   #echo "initial call, no parameters";
+   $mode = "Refresh Data";
+   $level = 0;
+}
+
+if ($debug == "Y") {
+   echo "<br>";
+   var_dump($_POST);
+   $hr_needed = 'Y';
+   echo "<br>";
+}
+#echo serialize($_POST);
+
+
+#
+# select which database to use here
+#
+
+if (substr($connect_string,0,5) == "pgsql") $database = "pgsql";
+if (substr($connect_string,0,5) == "mysql") $database = "mysql";
+if (substr($connect_string,0,4) == "oci8") $database = "oracle";
+
+#echo "connecting to ", $database, "\n";
+
+#
+# Generalized format of PEAR connect string:
+#
+#       <database>://<user>:<password>@<host></database set>
+#
+#   <host> may be preceded by 'tcp+' or 'unix+' to select connection method
+#
+
+#echo "<br> connect=$connect_string";
+$db = DB::connect($connect_string);
+if (DB::iserror($db)) {
+   echo "<br>connect=$pb_user[pb_user_connect]";
+   die($db->getMessage());
+}
+
+$sql = "select current_user";
+$userq= $db->query($sql);
+$current_user = $userq->fetchRow(DB_FETCHMODE_ASSOC);
+
+if (strlen($connect_string2) > 10) {
+   $db2 = DB::connect($connect_string2);
+   if (DB::iserror($db2))
+   die($db2->getMessage() . " for db2");
+}
+
+#echo "database connection opened\n";
+
+#
+# do command processing here
+#
+
+if ($debug == "Y") {
+   echo "<br> command processing section", "\n";
+   echo "<br> command = ", $command, "<br>";
+}
+
+$action='No';
+$status='OK';
+
+#
+# DEBUG - toggle debug
+#
+
+if ($command == "//DEBUG") {
+   if ($debug == "Y") $debug = "N";
+   else $debug = "Y";
+   echo "<br>DEBUG = $debug<br>";
+}
+
+#
+# check for confirm flag
+#
+if (isset($_POST[ereg_replace(" ","_",$mode) . "_confirm_req"])) {
+   if ($_POST[ereg_replace(" ","_",$mode) . "_confirm"] !== "X") {
+      echo "<font color=RED>Action not confirmed</font>";
+      $status='FAIL';
+      $data = $_POST;
+      $datastatus = 'DATA';
+      $command="//";
+   }
+   #else echo "<br> action confirmed";
+}
+#
+# //GOTO - Go to another screen level
+# //GOTOC - Go to another level (clear screen)
+#
+
+if ($command == "//GOTO" || $command == "//GOTOC") {
+   $action = 'Yes';
+   $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+   if (strlen($fullcommand) > 8) {
+      #save rest of //GOTO line in POST array
+      $_POST[goto_extn] = substr($fullcommand,7);
+      #echo "<br>goto=$_POST[goto_extn]";
+   }
+}
+
+#
+# //ARRAYADD
+#
+
+if ($command == "//ARRAYADD") {
+   #echo "<br> array=$commands[1]";
+   #var_dump($_POST);
+   $left = param_substitute('$var1',$commands[1]);
+   #echo "<br>left=$left";
+   $max=-1;
+   $i=-1;
+   while ($max<0) {
+      $i++;
+      #find first undefined substring level
+      if (!isset($_POST[$left . "_sub_" . $i])) $max=$i;
+   }
+   if ($max ==1 && isset($_POST[$left . "_sub_0"]) && strlen($_POST[$left . "_sub_0"])== 0) $max=0;
+   #echo "<br>adding level $max";
+
+   # hard coded for 2 parameters now - needs to be made variable
+   $right = param_substitute('$work1',$commands[1]);
+   $data[$left . "_sub_" . $max] = $right;
+   $_POST[$left . "_sub_" . $max] = $right;
+   $left = param_substitute('$var2',$commands[1]);
+   $right = param_substitute('$work2',$commands[1]);
+   $data[$left . "_sub_" . $max] = $right;
+   $_POST[$left . "_sub_" . $max] = $right;
+}
+
+#
+# //ARRAYDEL
+#
+
+if ($command == "//ARRAYDEL") {
+   #echo "<br> arraydel=$commands[1] $mode";
+   #var_dump($_POST);
+   $left = param_substitute('$var1',$commands[1]);
+   #echo "<br>left=$left";
+   $max=-1;
+   $i=-1;
+   while ($max<0) {
+      $i++;
+      #find first undefined substring level
+      if (!isset($_POST[$left . "_sub_" . $i])) $max=$i;
+   }
+   $sub = $_POST[ereg_replace(" ","_",$mode) . "_field1"];
+   $subn = substr($sub,5);
+   #echo "<br>deleting level $sub $subn";
+   #$right = param_substitute('$work1',$commands[1]);
+   unset($data[$left .  $sub]);
+   unset($_POST[$left .  $sub]);
+   while (isset($_POST[$left . "_sub_" . ($subn+1)])) {
+      $data[$left . "_sub_" . $subn] = $data[$left . "_sub_" . ($subn+1)];
+      $_POST[$left . "_sub_" . $subn] = $_POST[$left . "_sub_" . ($subn+1)];
+      $subn++;
+      unset($data[$left .  "_sub_" . $subn]);
+      unset($_POST[$left .  "_sub_" . $subn]);
+   }
+   $left = param_substitute('$var2',$commands[1]);
+   #$right = param_substitute('$work2',$commands[1]);
+   $subn = substr($sub,5);
+   unset($data[$left .  $sub]);
+   unset($_POST[$left .  $sub]);
+   while (isset($_POST[$left . "_sub_" . ($subn+1)])) {
+      $data[$left . "_sub_" . $subn] = $data[$left . "_sub_" . ($subn+1)];
+      $_POST[$left . "_sub_" . $subn] = $_POST[$left . "_sub_" . ($subn+1)];
+      $subn++;
+      unset($data[$left .  "_sub_" . $subn]);
+      unset($_POST[$left .  "_sub_" . $subn]);
+   }
+}
+
+
+#
+# //INSERT - Insert record
+#
+
+if ($command == "//INSERT") {
+   $action = "Yes";
+   $hr_needed = 'Y';
+   echo "Inserting New Record";
+   unset ($var);
+   unset ($sql);
+   unset ($SEARCH);
+   unset ($savekey);
+   $var[] = "insert into "
+   . $_POST[ereg_replace(" ","_",$mode) . "_field2"] . " (";
+   $sql[] = ") values (";
+   $SEARCH[] = $commands[1] . " where ";
+
+   # go through screen table for fields
+   $SQL = "SELECT * from pb_screen where pb_scr_appnumber = " . $appnumber
+   . " and pb_scr_level = " . $level . " and pb_scr_type in ('ID','KY','RF','DF','CF','IR','KF','IC','IZ')"
+   . " order by pb_scr_line, pb_scr_col, pb_scr_seq";
+   #echo "<br> $SQL";
+   $pb_screenq = $pb->query($SQL);
+   if (DB::iserror($pb_screenq)) {
+      echo "<br>", $SQL, "<br>", "\n";
+      $status='FAIL';
+   }
+   $comma = "";
+   $and = "";
+   while($varlist = $pb_screenq->fetchRow(DB_FETCHMODE_ASSOC)) {
+
+      # do input/update SQL-based validity check here
+      if ($varlist[pb_scr_type] == 'IC') {
+         $checksql = param_substitute($varlist[pb_scr_text2],
+         $varlist[pb_scr_paramlist]);
+         #echo "<br> $checksql";
+         $checkq = $db->query($checksql);
+         if (DB::iserror($checkq)) {
+            echo "<br>", $checksql, "<br>", "\n";
+            $status='FAIL';
+         }
+         $cnt = $checkq->fetchRow();
+         if ($cnt[0] < 1) {
+            echo $varlist[pb_scr_text1];
+            $status='FAIL';
+         }
+         continue;
+      }
+
+      #echo "<br>";
+      #var_dump($varlist);
+      $wk_data = $_POST[$varlist[pb_scr_fieldname1]];
+      if (strlen($wk_data) == 0) $wk_data = $_POST[$varlist[pb_scr_fieldname2]];
+      #echo "<br> wk_data = $wk_data";
+      if ($varlist[pb_scr_type] == 'KY') {
+         #echo "<br>key field";
+         if (strlen($wk_data) > 0) {
+            $savekey = $wk_data;
+            #echo "<br>old key is $savekey";
+         }
+         else if (strlen($varlist[pb_scr_text2]) > 0) {
+            # execute SQL code to get ID on insert
+            $keysql = param_substitute($varlist[pb_scr_text2],
+            $varlist[pb_scr_paramlist]);
+
+            #echo "<br> $keysql";
+            $keyq = $db->query($keysql);
+            if (DB::iserror($keyq)) {
+               echo "<br>", $keysql, "<br>", "\n";
+               $status='FAIL';
+            }
+            $keyval = $keyq->fetchRow(DB_FETCHMODE_ASSOC);
+            #var_dump($keyval);
+            $savekey = $keyval[newkey];
+            $wk_data = $savekey;
+         }
+         #echo "<br> $wk_data $savekey";
+      }
+      if ((strlen($wk_data) > 0 || $varlist[pb_scr_datatype] == '[')
+      && $varlist[pb_scr_type] !== 'CF') {
+         if ($varlist[pb_scr_case] == "U" || $varlist[pb_scr_case] == 'C')
+         $wk_data = strtoupper($wk_data);
+         if ($varlist[pb_scr_case] == "L" || $varlist[pb_scr_case] == 'N')
+         $wk_data = strtolower($wk_data);
+         $wk_data = "'" . $wk_data . "'";
+         if ($varlist[pb_scr_datatype] == '[') {
+            $wk_data = build_array($varlist);
+         }
+         $var[] = $comma . $varlist[pb_scr_fieldname1];
+         $sql[] = $comma .   $wk_data ;
+         $comma = ", ";
+         $SEARCH[] = $and . $varlist[pb_scr_fieldname1];
+         $SEARCH[] = " =" .  $wk_data ;
+         $and = " and ";
+      }
+      if ($varlist[pb_scr_type] == 'DF') {
+         $var[] = $comma . $varlist[pb_scr_fieldname1];
+         $wk_sql = param_substitute($varlist[pb_scr_text1],
+         $varlist[pb_scr_paramlist]);
+         #echo "<br>sql=$wk_sql";
+         #$sql[] = $comma . $varlist[pb_scr_fieldname1];
+         $sql[] = $comma .  $wk_sql;
+         $comma = ", ";
+      }
+      if ($varlist[pb_scr_type] == 'CF') {
+         $SQL = "SELECT * from pb_screen where pb_scr_appnumber = " . $appnumber
+         . " and pb_scr_level = " . $level . " and pb_scr_type ='CX'"
+         . " and pb_scr_fieldname1 = '" . $varlist[pb_scr_fieldname1] . "'"
+         . " order by pb_scr_line, pb_scr_col, pb_scr_seq";
+         #echo "<br> $SQL";
+         $pb_checkq = $pb->query($SQL);
+         if (DB::iserror($pb_checkq)) {
+            echo "<br>", $SQL, "<br>", "\n";
+            $status='FAIL';
+         }
+         $checkout='';
+         while($checklist = $pb_checkq->fetchRow(DB_FETCHMODE_ASSOC)) {
+            if ($_POST[$checklist[pb_scr_fieldname1] . "_" .
+            ($checklist[pb_scr_int1])] == $checklist[pb_scr_text1]) {
+               $checkout = $checkout . $checklist[pb_scr_text1];
+            }
+         }
+         #echo "<br> $checkout";
+         $var[] = $comma . $varlist[pb_scr_fieldname1];
+         $sql[] = $comma .  "'" . $checkout . "'";
+         $comma = ", ";
+         $SEARCH[] = $and . $varlist[pb_scr_fieldname1];
+         $SEARCH[] = " =" . "'" . $checkout . "'";
+         $and = " and ";
+      }
+   }
+
+   $sql[] = ")";
+   unset ($sql_out);
+   foreach ($var as $varx) {
+      $sql_out = $sql_out . $varx;
+   }
+   foreach ($sql as $sqlx) {
+      $sql_out = $sql_out . $sqlx;
+   }
+   if ($status == 'OK') {
+      #echo $sql_out, "<br>\n";
+      $x=debug_out($sql_out);
+      $insert = $db->query($sql_out);
+      if (DB::iserror($insert)) {
+         #echo "insert error<br>";
+         #echo $sql_out, "<br>\n";
+         #echo($insert->getMessage());
+         #echo "<br>debug";
+         #echo($insert->getDebugInfo());
+         echo "<br>";
+         echo($insert->getUserInfo());
+         echo "<br>";
+         $data = $_POST;
+         $status = 'ERRS';
+      }
+   }
+   if ($status !== 'FAIL' && $status !== 'ERRS') {
+      if (strlen($savekey) == 0) $savekey = '0';
+      $SQL = $commands[1] . " where "
+      . $_POST[ereg_replace(" ","_",$mode) . "_field1"]
+      . " = '"
+      . $savekey
+      . "'";
+      if ($_POST[ereg_replace(" ","_",$mode) . "_field1"] == 'nosearch')
+      $SQL = $commands[1] . " where 1=2";
+
+      $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+      #echo "<br>checking insert:", $SQL, "<br>";
+      $fetch = $db->query($SQL);
+      if (DB::iserror($fetch)) {
+         echo $SQL, "<br>\n";
+         echo($fetch->getMessage());
+         $status = 'FAIL';
+      }
+      else if ($fetch->numRows() == 1) {
+         $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+         $datastatus='DATA';
+      }
+      else if ($fetch->numRows() > 1) {
+         $status='WARN2';
+      }
+      else if ($fetch->numRows() == 0) {
+         unset ($sql_out);
+         foreach ($SEARCH as $varx) {
+            $sql_out = $sql_out . $varx;
+         }
+         $fetch = $db->query($sql_out);
+         if (DB::iserror($fetch)) {
+            echo $sql_out, "<br>\n";
+            echo($fetch->getMessage());
+            $status = 'FAIL';
+         }
+         if ($status !== 'FAIL')
+         if ($fetch->numRows() == 1) {
+            $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+            $datastatus='DATA';
+         }
+         else if ($fetch->numRows() > 1) {
+            $status='WARN2';
+         }
+      }
+   }
+}
+
+#
+# //UPDATE - Update record
+#
+
+if ($command == "//UPDATE") {
+   $action = "Yes";
+   $hr_needed = 'Y';
+   echo "Updating Record";
+   unset ($sql);
+   unset ($savekey);
+   $sql[] = "UPDATE "
+   . $_POST[ereg_replace(" ","_",$mode) . "_field2"] . " set ";
+
+
+   # go through screen table for fields
+   $SQL = "SELECT * from pb_screen where pb_scr_appnumber = " . $appnumber
+   . " and pb_scr_level = " . $level . " and pb_scr_type in ('ID','DF','RF','CF','IR','IC','IZ')"
+   . " order by pb_scr_line, pb_scr_col, pb_scr_seq";
+   #echo "<br> $SQL";
+   $pb_screenq = $pb->query($SQL);
+   if (DB::iserror($pb_screenq)) {
+      echo "<br>", $SQL, "<br>", "\n";
+      $status='FAIL';
+   }
+   $comma = "";
+   while($varlist = $pb_screenq->fetchRow(DB_FETCHMODE_ASSOC)) {
+      # do input/update SQL-based validity check here
+      if ($varlist[pb_scr_type] == 'IC') {
+         $checksql = param_substitute($varlist[pb_scr_text2],
+         $varlist[pb_scr_paramlist]);
+         #echo "<br> $checksql";
+         $checkq = $db->query($checksql);
+         if (DB::iserror($checkq)) {
+            echo "<br>", $checksql, "<br>", "\n";
+            $status='FAIL';
+         }
+         $cnt = $checkq->fetchRow();
+         if ($cnt[0] < 1) {
+            echo $varlist[pb_scr_text1];
+            $status='FAIL2';
+            $record_lock='Y';
+         }
+         continue;
+      }
+
+      #var_dump($pb_screen);
+      if ($varlist[pb_scr_type] == 'ID'|| $varlist[pb_scr_type] == 'IZ'
+      || $varlist[pb_scr_type] == 'RF') {
+         $wk_data = $_POST[$varlist[pb_scr_fieldname1]];
+         if (strlen($wk_data) > -1) {
+            if ($varlist[pb_scr_case] == "U" || $varlist[pb_scr_case] == 'C')
+            $wk_data = strtoupper($wk_data);
+            if ($varlist[pb_scr_case] == "L" || $varlist[pb_scr_case] == 'N')
+            $wk_data = strtolower($wk_data);
+            #$wk_data = "E'" . addslashes($wk_data) . "'";
+             if (preg_match("/'/",$wk_data)) {
+                  $wk_data =   "E'" . addslashes($wk_data) . "'";
+                }
+             else {
+                  $wk_data =   "'" . $wk_data . "'";
+             }
+
+            if ($varlist[pb_scr_datatype] == '[') {
+               $wk_data = build_array($varlist);
+            }
+            $sql[] = $comma . $varlist[pb_scr_fieldname1];
+            #echo "<br>$wk_data " . strlen($wk_data);
+            if ($wk_data == "'NULL'" || $wk_data == "''") {
+               $sql[] = "=" .  "NULL";
+            }
+            else {
+               $sql[] = "=" . $wk_data ;
+            }
+            $comma = ", ";
+         }
+      }
+      if ($varlist[pb_scr_type] == 'DF') {
+         $sql[] = $comma . $varlist[pb_scr_fieldname1];
+         $wk_sql = param_substitute($varlist[pb_scr_text1],
+         $varlist[pb_scr_paramlist]);
+         echo "<br>sql=$wk_sql";
+         $sql[] = "=" .  $wk_sql;
+         $comma = ", ";
+      }
+      if ($varlist[pb_scr_type] == 'CF') {
+         $SQL = "SELECT * from pb_screen where pb_scr_appnumber = " . $appnumber
+         . " and pb_scr_level = " . $level . " and pb_scr_type ='CX'"
+         . " and pb_scr_fieldname1 = '" . $varlist[pb_scr_fieldname1] . "'"
+         . " order by pb_scr_line, pb_scr_col, pb_scr_seq";
+         #echo "<br> $SQL";
+         $pb_checkq = $pb->query($SQL);
+         if (DB::iserror($pb_checkq)) {
+            echo "<br>", $SQL, "<br>", "\n";
+            $status='FAIL';
+         }
+         $checkout='';
+         while($checklist = $pb_checkq->fetchRow(DB_FETCHMODE_ASSOC)) {
+            if ($_POST[$checklist[pb_scr_fieldname1] . "_" .
+            ($checklist[pb_scr_int1])] == $checklist[pb_scr_text1]) {
+               $checkout = $checkout . $checklist[pb_scr_text1];
+            }
+         }
+         #echo "<br> $checkout";
+         $sql[] = $comma . $varlist[pb_scr_fieldname1];
+         $sql[] = "=" .  "'" . $checkout . "'";
+         $comma = ", ";
+      }
+   }
+
+   $sql[] = " where "
+   . $_POST[ereg_replace(" ","_",$mode) . "_field1"]
+   . " = '"
+   . $_POST[ereg_replace(" ","_",$mode) . "_key"]
+   . "'";
+   unset ($sql_out);
+   foreach ($sql as $sqlx) {
+      $sql_out = $sql_out . $sqlx;
+   }
+   if ($status == 'OK') {
+      #var_dump($_POST);
+      #echo "<br>", $sql_out, "<br>";
+      $update = $db->query($sql_out);
+      if (DB::iserror($update)) {
+         #echo $sql_out, "<br>\n";
+         echo "<br>";
+         echo($update->getUserInfo());
+         echo "<br>";
+         #echo($update->getMessage());
+         $status = 'ERRS';
+         $data = $_POST;
+         $datastatus = 'DATA';
+         $record_lock = 'Y';
+      }
+   }
+   # if successful, release lock (if not mysql database)
+   if ($database !== "mysql" && $status == 'OK') {
+      $table = $_POST[ereg_replace(" ","_",$mode) . "_field2"];
+      $key = $_POST[ereg_replace(" ","_",$mode) . "_key"];
+      $SQL = "select release_lock('$table','$key','$user','$_SERVER[REMOTE_ADDR]')";
+      #echo "<br>", $SQL, "<br>";
+      $lockq = $db->query($SQL);
+      if (DB::iserror($lockq)) {
+         #echo $SQL, "<br>\n";
+         echo($lockq->getMessage());
+         $status = 'FAIL';
+      }
+   }
+   if ($status !== 'FAIL' && $status !== 'ERRS') {
+      $SQL = $commands[1] . " where "
+      . $_POST[ereg_replace(" ","_",$mode) . "_field1"]
+      . " = '"
+      . $_POST[ereg_replace(" ","_",$mode) . "_key"]
+      . "'";
+      $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+      #echo "<br>", $SQL, "<br>";
+      $fetch = $db->query($SQL);
+      if (DB::iserror($fetch)) {
+         echo $SQL, "<br>\n";
+         echo($fetch->getMessage());
+         $status = 'FAIL';
+      }
+      else {
+         $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+         $datastatus='DATA';
+      }
+   }
+}
+
+#
+# //BLOCK - Update a block of recordsrecord
+#
+
+if ($command == "//BLOCK") {
+   $action = "Yes";
+   echo "Updating Block";
+   $hr_needed = 'Y';
+
+   #loop through $_POST array looking for //KEYn_field1 entries
+   #var_dump($_POST);
+   foreach ($_POST as $postkey=>$postval) {
+      #var_dump($postval);
+      if (substr($postkey,0,5) == "//KEY"
+      && substr($postkey,strlen($postkey)-7) == "_field1") {
+         #echo "<br> $postkey";
+         $ky = substr($postkey,0,strlen($postkey)-7);
+         unset ($sql);
+         unset ($savekey);
+         $sql[] = "UPDATE "
+         . $_POST[ereg_replace(" ","_",$mode) . "_field2"] . " set ";
+
+
+         # go through screen table for updateable (ID) fields
+         $SQL = "SELECT * from pb_screen where pb_scr_appnumber = " . $appnumber
+         . " and pb_scr_level = " . $level . " and pb_scr_type in ('ID')"
+         . " order by pb_scr_line, pb_scr_col, pb_scr_seq";
+         #echo "<br> $SQL";
+         $pb_screenq = $pb->query($SQL);
+         if (DB::iserror($pb_screenq)) {
+            echo "<br>", $SQL, "<br>", "\n";
+            $status='FAIL';
+         }
+         $comma = "";
+         while($varlist = $pb_screenq->fetchRow(DB_FETCHMODE_ASSOC)) {
+            #var_dump($pb_screen);
+            #echo "<br>" .  $ky . "_" . $varlist[pb_scr_fieldname1];
+            $wk_data = $_POST[$ky . "_" . $varlist[pb_scr_fieldname1]];
+            if (strlen($wk_data) > 0) {
+               if ($varlist[pb_scr_case] == "U" || $varlist[pb_scr_case] == 'C')
+               $wk_data = strtoupper($wk_data);
+               if ($varlist[pb_scr_case] == "L" || $varlist[pb_scr_case] == 'N')
+               $wk_data = strtolower($wk_data);
+               if ($wk_data == 'NULL') $wk_data = '';
+               $sql[] = $comma . $varlist[pb_scr_fieldname1];
+               if (preg_match("/'/",$wkdata)) {
+                  $sql[] = "=" .  "E'" . addslashes($wk_data) . "'";
+                }
+                else {
+                  $sql[] = "=" .  "'" . $wk_data . "'";
+                }
+               $comma = ", ";
+            }
+         }
+         # finish SQL query
+         $sql[] = " where "
+         . $_POST[$ky . "_field1"]
+         . " = '"
+         . $_POST[$ky . "_key"]
+         . "'";
+         unset ($sql_out);
+         foreach ($sql as $sqlx) {
+            $sql_out = $sql_out . $sqlx;
+         }
+
+         #echo "<br>", $sql_out, "<br>";
+         $update = $db->query($sql_out);
+         if (DB::iserror($update)) {
+            echo $sql_out, "<br>\n";
+            echo($update->getMessage());
+            $status = 'FAIL';
+         }
+
+      }
+   }
+   if ($status !== 'FAIL') {
+      $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+      #echo "<br>", $SQL, "<br>";
+   }
+}
+
+#
+# //DELETE - Delete record
+#
+
+if ($command == "//DELETE") {
+   $hr_needed = 'Y';
+   $action = "Yes";
+   if ($_POST[ereg_replace(" ","_",$mode) . "_delete_ok"] !== "X") {
+      echo "Delete not confirmed";
+      $status='FAIL';
+      $SQL = $commands[1] . " where "
+      . $_POST[ereg_replace(" ","_",$mode) . "_field1"]
+      . " = '"
+      . $_POST[ereg_replace(" ","_",$mode) . "_key"]
+      . "'";
+      #echo "<br>", $SQL, "<br>";
+      $fetch = $db->query($SQL);
+      if (DB::iserror($fetch)) {
+         echo $SQL, "<br>\n";
+         echo($fetch->getMessage());
+         $status = 'FAIL';
+      }
+      else {
+         $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+         $datastatus = 'DATA';
+      }
+   }
+   if ($status !== 'FAIL') {
+      $SQL = "DELETE from "
+      . $_POST[ereg_replace(" ","_",$mode) . "_field2"]
+      . " where "
+      . $_POST[ereg_replace(" ","_",$mode) . "_field1"]
+      . " = '"
+      . $_POST[ereg_replace(" ","_",$mode) . "_key"]
+      . "'";
+      #echo "<br>", $SQL, "<br>";
+      $delete = $db->query($SQL);
+      if (DB::iserror($delete)) {
+         echo $SQL, "<br>\n";
+         echo($delete->getMessage());
+         $status = 'FAIL';
+      }
+   }
+   # release lock
+   if ($status !== 'FAIL') {
+      if ($database !== 'mysql') {
+         $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+         $table = $_POST[ereg_replace(" ","_",$mode) . "_field2"];
+         $key = $_POST[ereg_replace(" ","_",$mode) . "_key"];
+         $SQL = "select release_lock('$table','$key','$user','$_SERVER[REMOTE_ADDR]')";
+         #echo "<br>", $SQL, "<br>";
+         $lockq = $db->query($SQL);
+         if (DB::iserror($lockq)) {
+            #echo $SQL, "<br>\n";
+            echo($lockq->getMessage());
+            $status = 'FAIL';
+         }
+      }
+   }
+}
+
+#
+# //FETCH - Fetch a record based on a data value as a primary key
+#
+
+if ($command == "//FETCH" || $command == "//FETCHU") {
+   $action = "Yes";
+   $SQL = $commands[1] . " where "
+   . $_POST[ereg_replace(" ","_",$mode) . "_field1"]
+   . " = ";
+   if (strlen($_POST[ereg_replace(" ","_",$mode) . "_key"]) > 0)
+   $wk_key = $_POST[ereg_replace(" ","_",$mode) . "_key"];
+   if (strlen($_POST[ereg_replace(" ","_",$mode) . "_field2"]) > 0)
+   $wk_key= $_POST[$_POST[ereg_replace(" ","_",$mode) . "_field2"]];
+   if ($command == "//FETCHU") $SQL = $SQL . " upper(";
+   $SQL = $SQL . "'" . $wk_key;
+   $SQL = $SQL . "'";
+   if ($command == "//FETCHU") $SQL = $SQL . ")";
+   #echo "<br>", $mode, "<br>";
+   #echo "<br>", $SQL, "<br>";
+   #echo "<br>", $wk_key, "<br>";
+   if (strlen($wk_key) > 0) {
+      $fetch = $db->query($SQL);
+      if (DB::iserror($fetch)) {
+         echo $SQL, "<br>\n";
+         echo($fetch->getMessage());
+         $status = 'FAIL';
+         $hr_needed = 'Y';
+      }
+      else {
+         if ($fetch->numRows() < 1) {
+            echo "<br>Record not found<br>";
+            $status = 'FAIL';
+            $hr_needed = 'Y';
+         }
+         else if ($fetch->numRows() > 1) {
+            echo "Multiple records founds, use SEARCH mode";
+            $status = 'FAIL';
+            $hr_needed = 'Y';
+         }
+         else {
+            $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+            $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+            $datastatus='DATA';
+         }
+      }
+   }
+}
+
+#
+# //KEY - Fetch a record based on a primary key
+#
+
+if (substr($command,0,5) == "//KEY") {
+   $action = "Yes";
+   $SQL = $commands[1] . " where "
+   . $_POST[ereg_replace(" ","_",$command) . "_field1"]
+   . " = '"
+   . $mode
+   . "'";
+   #echo "<br>", $SQL, "<br>";
+   $fetch = $db->query($SQL);
+   if (DB::iserror($fetch)) {
+      echo $SQL, "<br>\n";
+      echo($fetch->getMessage());
+      $status = 'FAIL';
+
+   }
+   else {
+      if ($fetch->numRows() < 1) {
+         echo "Record not found";
+         $status = 'FAIL';
+      }
+      else if ($fetch->numRows() > 1) {
+         echo "Multiple records founds, use SEARCH mode";
+         $status = 'FAIL';
+      }
+      else {
+         $level = $_POST[ereg_replace(" ","_",$command) . "_newlevel"];
+         $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+         $datastatus='DATA';
+      }
+   }
+}
+
+#
+# //LOCK - lock record for update
+#
+
+if (substr($command,0,6) == "//LOCK") {
+   $action = "Yes";
+   $SQL = $commands[1] . " where "
+   . $_POST[ereg_replace(" ","_",$mode) . "_field1"]
+   . " = '"
+   . $_POST[ereg_replace(" ","_",$mode) . "_key"]
+   . "'";
+   #echo "<br>", $SQL, "<br>";
+   $fetch = $db->query($SQL);
+   if (DB::iserror($fetch)) {
+      echo $SQL, "<br>\n";
+      echo($fetch->getMessage());
+      $status = 'FAIL';
+   }
+   else {
+      if ($fetch->numRows() !== 1) {
+         echo "Record not found";
+         $status = 'FAIL';
+      }
+      else {
+         if ($database == "mysql") {
+            #no record locking routine for mysql yet
+            $record_lock = 'Y';
+            $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+            $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+            $datastatus='DATA';
+            $table = $_POST[ereg_replace(" ","_",$mode) . "_field2"];
+         }
+         else {
+            #
+            #record locking procedure for pgsql and oracle
+            #uses request_lock and release_lock functions
+            #
+            $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+            $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+            $datastatus='DATA';
+            $table = $_POST[ereg_replace(" ","_",$mode) . "_field2"];
+            $key = $_POST[ereg_replace(" ","_",$mode) . "_key"];
+            $SQL = "select request_lock('$table','$key','$user','$_SERVER[REMOTE_ADDR]')";
+            #echo "<br>", $SQL, "<br>";
+            $lockq = $db->query($SQL);
+            if (DB::iserror($lockq)) {
+               #echo $SQL, "<br>\n";
+               echo($lockq->getMessage());
+               $status = 'FAIL';
+            }
+            else {
+               $lock = $lockq->fetchRow();
+               if (substr($lock[0],0,7) == "Granted") $record_lock = 'Y';
+               else echo "Lock Status: $lock[0]\n";
+            }
+         }
+      }
+   }
+}
+
+#
+# //COPY - create a copy of a record
+#
+
+if (substr($command,0,6) == "//COPY") {
+   $action = "Yes";
+   $SQL = $commands[1] . " where "
+   . $_POST[ereg_replace(" ","_",$mode) . "_field1"]
+   . " = '"
+   . $_POST[ereg_replace(" ","_",$mode) . "_key"]
+   . "'";
+   #echo "<br>", $SQL, "<br>";
+   $fetch = $db->query($SQL);
+   if (DB::iserror($fetch)) {
+      echo $SQL, "<br>\n";
+      echo($fetch->getMessage());
+      $status = 'FAIL';
+   }
+   else {
+      if ($fetch->numRows() !== 1) {
+         echo "Record not found";
+         $status = 'FAIL';
+      }
+      else {
+         $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+         $data[$_POST[ereg_replace(" ","_",$mode) . "_field1"]] = '';
+         $data[oid] = '';
+         $_POST[oid] = '';
+         $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+         #var_dump($data);
+      }
+   }
+}
+
+#
+# //SEARCH - Search for records based on data values
+#
+
+if ($command == "//SEARCH" || $command == "//SEARCHN") {
+   $starttime = microtime();
+   #var_dump($_POST);
+   $action = "Yes";
+   $where = " where ";
+   if (ereg(' where ', $commands[1])) $where = " and ";
+   $x=debug_out("search block= $_POST[searchblock].");
+   $SEARCHSQL = $commands[1];
+   #echo "<br> searchsql=$SEARCHSQL";
+   $searchterms=0;
+   $ORDER = ' ORDER BY ';
+   $ORDER_punc = " ";
+   $SQL = "SELECT * from pb_screen where pb_scr_appnumber = " . $appnumber
+   . " and pb_scr_level = " . $level . " and pb_scr_type in ('IN','ID','IR','PK','SD')"
+   . " and length(pb_scr_match) > 0 "
+   . " order by pb_scr_order";
+   $pb_screenq = $pb->query($SQL);
+   $limit = max(20,$_POST[ereg_replace(" ","_",$mode) . "_match"]);
+   #echo "<br> limit=$limit";
+   $wklimit = $limit;
+   $wklimit2 = $wklimit;
+   if ($_POST[ereg_replace(" ","_",$mode) . "_match"] == '0') $wklimit=99999999;
+   #echo "<br> wklimit=$wklimit";
+   #echo "<br> $SQL";
+   if (DB::iserror($pb_screenq)) {
+      echo "<br>", $SQL, "<br>", "\n";
+      $status='FAIL';
+   }
+   while($pb_screen = $pb_screenq->fetchRow(DB_FETCHMODE_ASSOC)) {
+      if (strlen($pb_screen[pb_scr_text1]) > 0
+      && strpos($SEARCHSQL,$pb_screen[pb_scr_text1])  == 0) continue;
+      $xx = trim($_POST[$pb_screen[pb_scr_fieldname1]]);
+      #$rhs = "E'" . addslashes($xx) . "'";
+      if (preg_match("/'/",$xx)) {
+                  $rhs =   "E'" . addslashes($xx) . "'";
+                }
+             else {
+                  $rhs =   "'" . $xx . "'";
+             }
+
+      #echo "<br>";
+      $compare = $pb_screen[pb_scr_match];
+      if ($compare == "LIKE%") {
+         $compare = "LIKE";
+         #$rhs = "E'" . addslashes($xx) . "%'";
+      if (preg_match("/'/",$xx)) {
+                  $rhs =   "E'" . addslashes($xx) . "%'::text";
+                }
+             else {
+                  $rhs =   "'" . $xx . "%'::text";
+             }
+      }
+
+      if ($compare == "ILIKE%") {
+         $compare = "ILIKE";
+         #$rhs = "E'" . addslashes($xx) . "%'";
+      if (preg_match("/'/",$xx)) {
+                  $rhs =   "E'" . addslashes($xx) . "%'::text";
+                }
+             else {
+                  $rhs =   "'" . $xx . "%'::text";
+             }
+      }
+
+      if ($compare == "~" || $compare == "~*") {
+         #$rhs = "E'" . addslashes($xx) . "%'";
+      if (preg_match("/'/",$xx)) {
+                  $rhs =   "E'" . addslashes($xx) . "'";
+                }
+             else {
+                  $rhs =   "'" . $xx . "'";
+             }
+      }
+
+      if (($compare == "~" || $compare == "~*") && $database == "mysql") {
+         #convert to mysql REGEXP operator
+         $compare = "REGEXP";
+      }
+      if ($compare == '~*[') {
+         $compare = "~*";
+         $rhs = "'[" . $xx . "]'";
+      }
+      if ($compare == 'SKIP') $compare ='';
+      $orderterm = $pb_screen[pb_scr_fieldname2];
+      if (substr($orderterm,0,3) == 'wk_') {
+         $orderterm = $pb_screen[pb_scr_fieldname1];
+      }
+      if (strlen($pb_screen[pb_scr_order]) > 0) {
+         #var_dump($pb_screen);
+         #echo "<br>";
+         $ORDER = $ORDER . $ORDER_punc . $orderterm;
+         if (substr($pb_screen[pb_scr_order],strlen($pb_screen[pb_scr_order])-1) == 'D') $ORDER = $ORDER . " DESC ";
+         $ORDER_punc = ", ";
+      }
+      if (strlen($xx) > 0 && strlen($compare) > 0) {
+         $lhs =  $pb_screen[pb_scr_fieldname1] . "::text";
+         if ($pb_screen[pb_scr_type] == "IN"
+         || $pb_screen[pb_scr_type] == "PK") {
+            $lhs = $pb_screen[pb_scr_fieldname2] . "::text";
+         }
+         $lhs0 = $lhs;
+         if ($pb_screen[pb_scr_case] == "U") {
+            $lhs =  "upper(" . $lhs . ")";
+            $rhs = "upper(" . $rhs . ")";
+         }
+         else if ($pb_screen[pb_scr_case] == "L") {
+            $lhs = "lower(" . $lhs . ")";
+            $rhs = "lower(" . $rhs . ")";
+         }
+         else if ($pb_screen[pb_scr_case] == "I") {
+            $lhs = "lower(" . $lhs . ")";
+            $rhs = "lower(" . $rhs . ")";
+         }
+
+         if (substr($compare,0,1) == "@") {
+            $compare = substr($compare,1);
+            $swap = $lhs;
+            $lhs = $rhs;
+            $rhs = $swap;
+         }
+         if ($pb_screen[pb_scr_type] == 'SD') {
+
+            # search include subquery as 'exists'
+            $SQL = param_substitute($pb_screen[pb_scr_text2],
+            $pb_screen[pb_scr_paramlist]);
+            $x=debug_out("SD=$SQL");
+            $SEARCHSQL = $SEARCHSQL . $where . "exists (" . $SQL . ") ";
+         }
+
+         else if ($pb_screen[pb_scr_match] == 'REG') {
+
+            # regex search on multiple words
+            $words = explode(" ",$xx,4);
+            $SEARCHSQL = $SEARCHSQL . $where;
+            $combine = "(";
+            foreach ($words as $word) {
+               $SEARCHSQL = $SEARCHSQL . $combine
+               . $lhs0 . " ~* '" . trim($word) . "' ";
+               $combine = " and ";
+            }
+            $SEARCHSQL = $SEARCHSQL . ")";
+         }
+         else if ($pb_screen[pb_scr_null] == "S") {
+
+            #search includes null values
+            $SEARCHSQL = $SEARCHSQL . $where . "(" . $lhs . " " . $compare . " " . $rhs . " or $lhs is null)";
+         }
+         else {
+
+            # 'simple' search term
+            $SEARCHSQL = $SEARCHSQL . $where . $lhs . " " . $compare . " " . $rhs;
+         }
+
+         $where = " and ";
+         $searchterms++;
+      }
+   }
+   $ORDER = $ORDER . $ORDER_punc .  $_POST[ereg_replace(" ","_",$mode) . "_lastord"];
+
+   $SEARCHSQL = $SEARCHSQL . $ORDER;
+   #echo "<br>searchblock=$_POST[searchblock]";
+   if ($_POST[searchblock] == "Z" ) {
+      $wklimit = 99999999;
+      $wklimit2 = 99999999;
+   }
+   else if ($_POST[searchblock] == 'X') {
+      $wklimit = 99999999;
+      $wklimit2 = $limit;
+   }
+   else if ($_POST[searchblock] == "A" ) {
+      $wklimit = $limit*5;
+      $wklimit2 = $wklimit;
+   }
+   else if ($_POST[searchblock] == "C" ) {
+      $wklimit = 99999999;
+      $wklimit2 = $limit;
+   }
+   $blockflag = false;
+   #if ($wklimit > 999) $wklimit2=999;    #TEST LIMIT
+   if ((strlen($_POST[searchblock]) == 0 || !is_numeric($_POST[searchblock]))
+   && $limit > 0) {
+      #$SEARCHSQL = $SEARCHSQL . " LIMIT 999";
+      $SEARCHSQL = $SEARCHSQL . " LIMIT " . $wklimit;
+   }
+
+   else if (strlen($_POST[searchblock]) > 0 && $limit > 0) {
+      $SEARCHSQL = $SEARCHSQL . " LIMIT $wklimit offset " . (($_POST[searchblock]-1)*$limit);
+      $blockflag = true;
+   }
+   $x=debug_out($SEARCHSQL);
+   if ($searchterms < 1) {
+      echo "You must include at least one search term<br>";
+      $status= 'FAIL';
+   }
+
+   # query issued here
+   if ($status !== 'FAIL') {
+      #echo $SEARCHSQL, "<br>\n";
+      $fetch = $db->query($SEARCHSQL);
+      $endtime = microtime();
+      #var_dump($endtime);
+      if (DB::iserror($fetch)) {
+         echo $SEARCHSQL, "<br>\n";
+         echo($fetch->getMessage());
+         $status = 'FAIL';
+      }
+      else {
+         if ($fetch->numRows() < 1) {
+            echo "No matching records found<br>";
+            $status = 'FAIL';
+         }
+         else if ($fetch->numRows() <= $wklimit
+         && $_POST[searchblock] !== 'X') {
+            $level = $_POST[ereg_replace(" ","_",$mode) . "_newlevel"];
+            if ($blockflag) {
+               echo "Matching records " . (($_POST[searchblock]-1)*$limit+1)
+               . " through " . $_POST[searchblock]*$limit . " shown";
+               $datastatus='MULT';
+               $hr_needed = 'Y';
+            }
+            else if ($_POST[searchblock] == 'C') {
+               echo "<font color=BLUE>" .$fetch->numRows();
+               echo " matching records found, 1st "
+               . $wklimit2 . " shown</font>";
+               $datastatus='MULT';
+               $hr_needed = 'Y';
+            }
+            else {
+               if ($fetch->numRows() == $wklimit2) echo "<b><font color=RED>1st ";
+
+               echo $fetch->numRows();
+               echo " matching records";
+               $datastatus='MULT';
+               $hr_needed = 'Y';
+               if ($fetch->numRows() == $wklimit) echo " shown &nbsp;(limit reached, there may be more matching rows)</font></b>";
+            }
+         }
+         else {
+            # present block list here
+            echo $fetch->numRows();
+            echo " matching records found";
+            $hr_needed = 'Y';
+            #echo " wklimit=$wklimit block=$_POST[searchblock]";
+            echo "<br>Please select a block of records to display<br>";
+            $searchblocks = ceil($fetch->numRows()/$limit);
+            $status = 'WARN';
+         }
+      }
+   }
+}
+
+#
+# //SQL - do SQL-based command
+#
+
+if ($command == "//SQL" ) {
+   $SQL = explode('#',$commands[1]);
+   #echo "<br>$commands[1]";
+   #echo "<br>1=$SQL[0]";
+   #echo "<br>2=$SQL[1]";
+   $sql = param_substitute($SQL[0],$SQL[1]);
+   #echo "<br>$sql";
+   $sqlq = $db->query($sql);
+   if (DB::iserror($sqlq)) {
+      echo $sql, "<br>\n";
+      echo($sqlq->getMessage());
+      $status = 'FAIL';
+   }
+   if (strlen($SQL[2]) > 0) {
+      #echo "<br>1=$SQL[2]";
+      #echo "<br>2=$SQL[3]";
+      $sql = param_substitute($SQL[2],$SQL[3]);
+      #echo "<br>$sql";
+      $sqlq = $db->query($sql);
+      if (DB::iserror($sqlq)) {
+         echo $sql, "<br>\n";
+         echo($sqlq->getMessage());
+         $status = 'FAIL';
+      }
+      #$level = $_POST[ereg_replace(" ","_",$command) . "_newlevel"];
+      $data = $sqlq->fetchRow(DB_FETCHMODE_ASSOC);
+      $datastatus='DATA';
+   }
+}
+
+if ($command == "//MSG" ) {
+   echo "<br>message";
+}
+
+if ($mode == "xxxxxt") {
+   $action = 'Yes';
+   echo "<br>Scheduling batch job";
+   $x = system('batch < /pb_home/xxxxxxxx.job');
+   echo "<br>Batch Job Scheduled";
+}
+
+#
+# processing done, report success/failure
+#
+
+if ($debug == "Y") echo "<br> Report Command Results", "\n";
+#echo $status, " ", $record_lock;
+if ($status === 'FAIL' || $status === 'ERRS' || $status=='FAIL2') {
+   echo "<br><font color='Red'><b>";
+   echo substr($command,2);
+   echo " Request Failed!</b></font>";
+   $hr_needed = 'Y';
+   #echo " user= $user perm=$app_perm";
+}
+
+if ($status === 'WARN') {
+   $hr_needed = 'Y';
+   echo "<font color='GREEN'><b>";
+   echo substr($command,2);
+   echo " Select block or limit your search parameters</b></font>";
+   $status = 'FAIL';
+}
+
+if ($status === 'WARN2') {
+   $hr_needed = 'Y';
+   echo "<font color='RED'><b>";
+   echo "Warning: " . substr($command,2);
+   echo " may have resulted in duplicate records</b></font>";
+   $status = 'FAIL';
+}
+
+if ($action == 'Yes' && $status !== 'FAIL') {
+   if ($record_lock == "Y")  {
+      $hr_needed = 'Y';
+      echo "<font color='BLUE'>";
+      echo "<b>&nbsp;&nbsp;&nbsp;Record Update Mode<b>";
+      echo "</font>";
+   }
+   #else echo "<br><b>" . substr($command,2) ." Completed</b>";
+   else echo "";
+}
+
+#echo "<br>datastatus=$datastatus";
+if (strlen($datastatus) == 0 && $command !== '//GOTOC' && $command !== '//COPY') {
+   $data = $_POST;
+}
+
+if ($command == '//GOTOC') unset($data);
+
+if ($hr_needed == 'Y') echo "<hr>";
+
+#
+# load data various tables
+#
+
+if ($status == 'xxFAIL') {
+
+}
+
+#
+### screen painting starts here, include javascript field checking code
+#
+
+echo '<script language ="Javascript">', "\n";
+
+## main block of Javascript goes here
+
+echo "
+
+var on_button = false;
+var on_newfield = false;
+var first_time = true;
+var any_invalid = false;
+var any_null = true;
+var wk_yyyymmdd1;
+var wk_yyyymmdd2;
+var wk_message;
+var math1;
+
+function button_live() {
+   on_button=true;
+}
+
+function submit_once() {
+   if (first_time && on_button) {
+      first_time=false;
+      return true;
+   }
+   if (on_button) {
+      alert ('2nd button click ignored');
+   }
+   return false;
+}
+
+function button_dead() {
+   on_button=false;
+}
+
+function is_button() {
+   return on_button ;
+}
+
+function check_date_valid(which_date) {
+   var wkdate; 
+   var wkstatus;
+   wkdate=which_date.value;
+   //wkdate=window.document.pbform.{which_date}.value;
+   if (wkdate.length > 0) {
+      wk_message = 'Invalid Date Format: ';
+      wkstatus=validate_YMD(wkdate);
+      if (!wkstatus) {wkstatus=validate_MDY(wkdate);}
+      if (!wkstatus) {alert(wk_message);}
+      return wkstatus;
+   }
+   else {return true;}
+}
+
+function force_date_valid(which_date) {
+   var wkstatus2;
+   wkstatus2=check_date_valid(which_date);
+   if (!wkstatus2) {
+      which_date.focus();
+      
+   }
+
+   return wkstatus2;
+}
+
+function force_integer(numvalue) {
+   var wkstatus;
+   wkstatus=check_int(numvalue);
+   if (!wkstatus) alert('Integer Value Required');
+   if (!wkstatus) numvalue.focus();
+
+   return wkstatus;
+}
+
+function force_dollar(numvalue) {
+   var wkstatus;
+   wkstatus=check_dollar(numvalue);
+   if (!wkstatus) alert('Dollar Value Required');
+   if (!wkstatus) numvalue.focus();
+
+   return wkstatus;
+}
+
+function table_lookup(tabvalue) {
+   //alert('table lookup');
+   window.document.pbform.mtranduesamt.value='0.00';
+   if (tabvalue.value == '-A') {window.document.pbform.mtranduesamt.value='45.00';}
+   if (tabvalue.value == '-B') {window.document.pbform.mtranduesamt.value='12.00';}
+   return true;
+}
+
+function check_int(numvalue) {
+   var wkval;
+   wkval = numvalue.value;
+   if (wkval.length > 0) {
+      for (loopcount=0;loopcount < wkval.length;loopcount++) {
+         if (loopcount == 0 && wkval.substr(0,1) == '-') {continue;}
+         if ((wkval.substr(loopcount,1) < '0') ||
+         (wkval.substr(loopcount,1) > '9')) {return false;}
+      }
+   }
+   return true;
+}
+
+function check_dollar(numvalue) {
+   var wkval;
+   wkval = numvalue.value;
+   if (wkval.length > 0) {
+      if (wkval.length < 4) {return false;}
+      for (loopcount=0;loopcount < wkval.length;loopcount++) {
+         if (loopcount == wkval.length-3) {
+            if(wkval.substr(loopcount,1) !== '.') {return false;}
+         }
+         else {
+            if (loopcount == 0 && wkval.substr(0,1) == '-') {continue;}
+            if ((wkval.substr(loopcount,1) < '0') ||
+            (wkval.substr(loopcount,1) > '9')) {return false;}
+         }
+      }
+   }
+   return true;
+}
+
+function validate_YMD(date_field) {
+   // validate that date_field is in yyyy-mm-dd format
+   var month = '';
+   var day = '';
+   var year = '';
+
+   if (date_field.substr(4,1) !== '-') {return false;}
+   if (date_field.substr(7,1) !== '-') {return false;}
+   year=date_field.substr(0,4);
+   month = date_field.substr(5,2);
+   day = date_field.substr(8,2);
+
+
+   wk_mm = month-0;
+   wk_dd = day-0;
+   wk_yyyy = year-0;
+   wk_yyyymmdd1 = wk_yyyy + '-' + wk_mm + '-' + wk_dd;
+   wk_message = wk_message + wk_yyyymmdd1 + ' is not YYYY-MM-DD';
+   if ((wk_mm < 1) || (wk_mm > 12)) {return false;}
+   if ((wk_dd < 1) || (wk_dd > 31)) {return false;}
+   if ((wk_yyyy < 1850) || (wk_yyyy> 2099)) {return false;}
+   if ((wk_mm == 2) && (wk_dd > 29)) {return false;}
+   if ((wk_mm == 4) && (wk_dd > 30)) {return false;}
+   if ((wk_mm == 6) && (wk_dd > 30)) {return false;}
+   if ((wk_mm == 9) && (wk_dd > 30)) {return false;}
+   if ((wk_mm == 11) && (wk_dd > 30)) {return false;}
+   if ((wk_yyyy%4 !== 0) && (wk_mm == 2) && (wk_dd > 28)) {return false;}
+   wk_yyyymmdd1 = wk_yyyy * 10000 + wk_mm * 100 + wk_dd;
+   return true;
+}
+
+function validate_MDY(date_field) {
+   // validate that date_field is in mm/dd/yyyy format
+   //alert('testing mm/dd/yyyy');
+   if (date_field.substr(2,1) !== '/') {return false;}
+   if (date_field.substr(5,1) !== '/') {return false;}
+   month = date_field.substr(0,2);
+   day = date_field.substr(3,2);
+   year=date_field.substr(6);
+   wk_mm = month-0;
+   wk_dd = day-0;
+   wk_yyyy = year-0;
+   //if ((wk_yyyy < 19)) {wk_yyyy+=2000;}
+   //f ((wk_yyyy < 100)) {wk_yyyy+=1900;}
+   wk_yyyymmdd2 = wk_mm + '/' + wk_dd + '/' + wk_yyyy;
+   wk_message = wk_message + ' not MM/DD/YYYY or MM/DD/YY ' + wk_yyyymmdd2;
+   if ((wk_mm < 1) || (wk_mm > 12)) {return false;}
+   if ((wk_dd < 1) || (wk_dd > 31)) {return false;}
+   if ((wk_yyyy < 1875) || (wk_yyyy > 2099)) {return false;}
+   if ((wk_mm == 2) && (wk_dd > 29)) {return false;}
+   if ((wk_mm == 4) && (wk_dd > 30)) {return false;}
+   if ((wk_mm == 6) && (wk_dd > 30)) {return false;}
+   if ((wk_mm == 9) && (wk_dd > 30)) {return false;}
+   if ((wk_mm == 11) && (wk_dd > 30)) {return false;}
+   if ((wk_yyyy%4 !== 0) && (wk_mm == 2) && (wk_dd > 28)) {return false;}
+   wk_yyyymmdd2 = wk_yyyy * 10000 + wk_mm * 100 + wk_dd;
+   return true;
+
+}";
+
+echo '</script>', "\n";
+
+#
+# begin screen painting for this level
+#
+
+echo '<form action="' . $_SERVER[PHP_SELF] . '" method="POST"';
+echo ' name=pbform';
+#echo $appname;
+echo ' onsubmit="return is_button()">', "\n";
+
+#echo "<br>datastatus=$datastatus";
+
+$rowcount=1;
+$tablecounter=0;
+$math2tot=0;
+$line=0;
+$lastwrite = '';
+$column=1;
+$table_level=0;
+$readonly = ' readonly ';
+$disabled = ' disabled ';
+if ($record_lock == 'Y') {
+   $readonly = '';
+   $disabled = '';
+}
+if ($datastatus == '') {
+   $readonly = '';
+   $disabled = '';
+}
+$blockmode = 'N';
+
+#
+# main loop through screen painting table
+#
+
+$screenloop = "Not Done";
+$screenloopcount=0;
+$multdata_even=false;
+#var_dump($data);
+unset($NULLS);
+unset($DATES);
+unset($INTEGERS);
+unset($DOLLARS);
+unset($DEFAULTS);
+
+#set for multiple data loops
+if ($status !== "FAIL" && $datastatus == "MULT") {
+   $screenloop = "PRE";
+}
+
+while ($screenloop !== "Done") {
+
+   $SQL = "SELECT * from pb_screen where pb_scr_appnumber = " . $appnumber
+   . " and pb_scr_level = " . $level;
+
+   if ($screenloop == "PRE") {
+      $SQL = $SQL . " and pb_scr_line < "
+      . $_POST[ereg_replace(" ","_",$mode) . '_field1'];
+   }
+
+   if ($screenloop == "POST") {
+      $SQL = $SQL . " and pb_scr_line > "
+      . $_POST[ereg_replace(" ","_",$mode) . '_field2'];
+   }
+
+   if ($screenloop == "MULT") {
+      $line=1;
+      $table_level=1;
+      $SQL = $SQL . " and pb_scr_line between "
+      . $_POST[ereg_replace(" ","_",$mode) . '_field1']
+      . " and "
+      . $_POST[ereg_replace(" ","_",$mode) . '_field2'];
+   }
+
+   $SQL = $SQL . " order by pb_scr_line, pb_scr_col, pb_scr_seq";
+
+   if ($debug == "Y") echo "<br>", $SQL, "<br>", "\n";
+
+   $pb_screenq = $pb->query($SQL);
+   if (DB::iserror($pb_screenq)) {
+      echo "<br>", $SQL, "<br>", "\n";
+      die($pb_screenq->getMessage());
+   }
+   while($pb_screen = $pb_screenq->fetchRow(DB_FETCHMODE_ASSOC)) {
+      #var_dump($pb_screen);
+      $subloop=-1;
+      $submax = 0;
+      $arraymax=0;
+      $submax=0;
+
+      #
+      # array subscript and array field processing takes place here, if needed
+      #
+
+      while ($subloop < $submax) {
+         $subloop++;
+         $arrayloop=-1;
+         if ($submax > 0) $line--;
+
+         while ($arrayloop < $arraymax) {
+            $arrayloop++;
+            if ($arraymax > 0) {
+               #echo "<br>processing AR=$arrayloop SB=$subloop line=$line";
+               if ($arrayloop == 0) $pb_screen = $array1;
+               if ($arrayloop == 1) $pb_screen = $array2;
+               if ($arrayloop == 2) $pb_screen = $array3;
+               if ($arrayloop == 3) $pb_screen = $array4;
+               if ($arrayloop == 4) $pb_screen = $array5;
+               if ($arrayloop == 5) $pb_screen = $array6;
+               #var_dump($pb_screen);
+               if ($pb_screen[pb_scr_type] !== 'LR')
+               $pb_screen[pb_scr_fieldname1] = $pb_screen[pb_scr_fieldname1]
+               . "_sub_" . $subloop;
+
+            }
+
+            # process numeric permission permission levels
+            if (is_numeric($pb_screen[pb_scr_perm])) {
+               if ($pb_screen[pb_scr_perm] > 0 && $pb_screen[pb_scr_perm] >
+               ($permission_level)) continue;
+               if ($pb_screen[pb_scr_perm]  < 0
+               && abs($pb_screen[pb_scr_perm]) <= ($permission_level)) continue;
+            }
+
+            #process alpha permission level, must match permission letter
+            if (strlen($pb_screen[pb_scr_perm]) > 0 && !is_numeric($pb_screen[pb_scr_perm])) {
+               #echo $pb_user[pb_user_perm];
+               #echo " ", $pb_screen[pb_scr_perm], " ";
+               $found='N';
+               for ($i=0;$i<strlen($pb_user[pb_user_perm]);$i+=2) {
+                  #echo substr($pb_user[pb_user_perm],$i,1);
+
+                  if (strpos(" " . $pb_screen[pb_scr_perm],
+                  substr($pb_user[pb_user_perm],$i,1),1) > 0) $found='Y';
+               }
+               if ($found == "N") continue;
+            }
+            if ($pb_screen[pb_scr_type] == "BT" || $pb_screen[pb_scr_type] == "BU") {
+               #see if status supports this button
+               $newcommands = explode(" ",$pb_screen[pb_scr_text2], 2);
+               $buttonOK="Yes";
+               if (($newcommands[0] == "//UPDATE" || $newcommands[0] == "//DELETE"
+               || $newcommands[0] == "//LOCK" || $newcommands[0] == "//BLOCK")
+               && ($datastatus !== "DATA" && $datastatus !== "MULT")) $buttonOK="No";
+               if ($newcommands[0] == "//DELETE"
+               && $datastatus !== "DATA") $buttonOK="No";
+               if ($newcommands[0] == "//UPDATE"
+               && $datastatus !== "DATA") $buttonOK="No";
+               if ($newcommands[0] == "//LOCK"
+               && $datastatus !== "DATA") $buttonOK="No";
+               if ($newcommands[0] == "//BLOCK"
+               && $datastatus !== "MULT") $buttonOK="No";
+               if ($newcommands[0] == "//DELETE"
+               && $record_lock !== "Y") $buttonOK="No";
+               if ($newcommands[0] == "//UPDATE"
+               && $record_lock !== "Y") $buttonOK="No";
+               if ($newcommands[0] == "//LOCK"
+               && $record_lock !== "N") $buttonOK="No";
+               #echo "<br> $datastatus $status <br>";
+               if ($newcommands[0] == "//COPY"
+               && $datastatus == "") $buttonOK="No";
+               if ($newcommands[0] == "//INSERT"
+               && ($readonly == " readonly " || $datastatus == "DATA")) $buttonOK="No";
+               if ($prevent_button == 'Y' && $pb_screen[pb_scr_lastord] == 'N') $buttonOK = 'No';
+               if ($buttonOK == "No" ) continue;
+            }
+
+            #
+            # check inclusion match
+            #
+
+            if (substr($pb_screen[pb_scr_inclusion],0,1) == 'I' && $datastatus == "DATA") continue;
+            if (substr($pb_screen[pb_scr_inclusion],0,1) == 'E' && $datastatus !== "DATA") continue;
+            if (substr($pb_screen[pb_scr_inclusion],0,1) == 'L' && $record_lock !== "Y") continue;
+            if (strlen($pb_screen[pb_scr_inclusion]) > 1) {
+               #multicharacter inclusion, check against 'goto_extn' value
+               if (substr($pb_screen[pb_scr_inclusion],1,1) == '=') {
+                  # = - must match goto_extn
+                  if (substr($pb_screen[pb_scr_inclusion],2) !== $_POST[goto_extn]) continue;
+               }
+
+               if (substr($pb_screen[pb_scr_inclusion],1,1) == '!') {
+                  # ! - must not match goto_extn
+                  if (substr($pb_screen[pb_scr_inclusion],2) == $_POST[goto_extn]) continue;
+               }
+
+            }
+
+            #
+            # check text3 match
+            #
+
+            if (strlen($pb_screen[pb_scr_text3]) > 0) {
+               $SQL = param_substitute($pb_screen[pb_scr_text3],
+               $pb_screen[pb_scr_paramlist]);
+               #echo "<br> $SQL";
+               $SQL_cnt = $db->query($SQL);
+               if (DB::iserror($SQL_cnt)) continue;
+               $cnt = $SQL_cnt->fetchRow();
+               if ($cnt[0] == 0) continue;
+            }
+
+            #
+            # AR - Start Array Processing
+            #
+
+            if ($pb_screen[pb_scr_type] == "AR") {
+               #echo "<br> array=$pb_screen[pb_scr_int1]";
+               $arraymax = $pb_screen[pb_scr_int1];
+               $arrayloop=-1;
+               for ($aloopx=1;$aloopx<=$arraymax;$aloopx++) {
+                  $sv_array = $pb_screenq->fetchRow(DB_FETCHMODE_ASSOC);
+                  if ($aloopx == 1)   $array1 = $sv_array;
+                  if ($aloopx == 2)   $array2 = $sv_array;
+                  if ($aloopx == 3)   $array3 = $sv_array;
+                  if ($aloopx == 4)   $array4 = $sv_array;
+                  if ($aloopx == 5)   $array5 = $sv_array;
+                  if ($aloopx == 6)   $array6 = $sv_array;
+                  #echo "arraymax=$arraymax type=$sv_array[pb_scr_type]";
+                  #$submax=0;
+                  # see if data needs to be loaded
+                  if ($sv_array[pb_scr_type] == 'IN'
+                  || $sv_array[pb_scr_type] == 'IR'
+                  || $sv_array[pb_scr_type] == 'NR') {
+                     if (!isset($data[$sv_array[pb_scr_fieldname1] . "_sub_0"])) {
+                        if (strlen($data[$sv_array[pb_scr_fieldname1]]) > 0) {
+                           #echo "<br> define array from data field here";
+                           unset($wk);
+                           $parse = substr($data[$sv_array[pb_scr_fieldname1]],1,
+                           strlen($data[$sv_array[pb_scr_fieldname1]])-2);
+                           #echo "<br>==$parse==";
+                           $subcntr=0;
+                           while (strlen($parse) > 0) {
+                              if (substr($parse,0,1) == '"') {
+                                 $mythis = mysplit(substr($parse,1));
+                              }
+                              else $mythis = explode(",",$parse,2);
+                              $parse=$mythis[1];
+                              if (substr($parse,0,1) == ",") $parse=substr($mythis[1],1);
+                              if (strlen($parse) == 0) $mythis[0] = rtrim($mythis[0],'"');
+                              $data[$sv_array[pb_scr_fieldname1] . "_sub_" . $subcntr]
+                              = $mythis[0];
+                              $_POST[$sv_array[pb_scr_fieldname1] . "_sub_" . $subcntr]
+                              = $mythis[0];
+                              if ($subcntr > $submax) {
+                                 $submax = $subcntr-1;
+                                 #echo "<br>data submax=$submax";
+                              }
+                              $subcntr++;
+                           }
+                        }
+                     }
+                     if (isset($_POST[$sv_array[pb_scr_fieldname1] . "_sub_0"]) ) {
+                        #$submax=3;
+                        #echo "<br> define array from POST field here submax=$submax";
+                        $max=-1;
+                        $i=-1;
+                        while ($max<0) {
+                           $i++;
+                           #find first undefined substring level
+                           if (!isset($_POST[$sv_array[pb_scr_fieldname1] . "_sub_" . $i])) $max=$i;
+                           if (strlen($_POST[$sv_array[pb_scr_fieldname1] . "_sub_" . $i])== 0) $max=$i;
+                           if ($max > $submax) {
+                              $submax = $max-1;
+                              #echo "<br>post submax=$submax";
+                           }
+                        }
+                     }
+                  }
+               }
+               #echo "<br>submax=$submax";
+               #var_dump($_POST[wk_event_sub_0]);
+               #var_dump($_POST[wk_event_sub_1]);
+               #var_dump($_POST[wk_event_sub_2]);
+
+               continue;
+            }
+
+            # initialize fields for this pass
+            $BLUE = 'BLUE';
+            if ($pb_screen[pb_scr_null] == 'N' && $pb_screen[pb_scr_type] !== 'BT') {
+               $BLUE='RED';
+               $NULLS[$pb_screen[pb_scr_fieldname1]] = 'Y';
+            }
+            if ($pb_screen[pb_scr_datatype] == 'D') {
+               $DATES[$pb_screen[pb_scr_fieldname1]] = 'Y';
+            }
+            if ($pb_screen[pb_scr_datatype] == 'I') {
+               $INTEGERS[$pb_screen[pb_scr_fieldname1]] = 'Y';
+            }
+            if ($pb_screen[pb_scr_datatype] == '$') {
+               $DOLLARS[$pb_screen[pb_scr_fieldname1]] = 'Y';
+            }
+
+            #
+            # TYPE = TS - start table
+            #
+
+            if ($pb_screen[pb_scr_type] == "TS") {
+               $tablecounter++;
+               echo "<table border=";
+               echo $pb_screen[pb_scr_int1];
+               echo " >\n";
+               $table_level++;
+               $line=0;
+               continue;
+            }
+
+            #
+            # TYPE = TE - end table
+            #
+
+            if ($pb_screen[pb_scr_type] == "TE") {
+               echo "</nobr></td></tr></table>", "\n";
+               $table_level--;
+               continue;
+            }
+
+            #
+            # TYPE = FB - insert button in form (with substitution)
+            #
+
+            if ($pb_screen[pb_scr_type] == "FB") {
+               $newform .= "<input type=submit name=mode value='";
+               $newform .= $pb_screen[pb_scr_text1];
+               $newform .= "'>\n";
+               continue;
+            }
+
+            #
+            # TYPE = FH - insert hidden data in form (with substitution)
+            #
+
+            if ($pb_screen[pb_scr_type] == "FH") {
+               echo "<input type=hidden name='$pb_screen[pb_scr_fieldname1]' value='";
+               echo param_substitute($pb_screen[pb_scr_text1],
+               $pb_screen[pb_scr_paramlist]);
+               echo "'>\n";
+               continue;
+            }
+
+            #
+            # TYPE = FD - insert data in form (with substitution)
+            #
+
+            if ($pb_screen[pb_scr_type] == "FD") {
+               $newform .= param_substitute($pb_screen[pb_scr_text1],
+               $pb_screen[pb_scr_paramlist]);
+               $newform .= "\n";
+               continue;
+            }
+
+            #
+            # TYPE = FM - insert a form tag (at the end)
+            #
+
+            if ($pb_screen[pb_scr_type] == "FM") {
+               #$newform = "</FORM><FORM name=form2 action='";
+               #$newform .= $pb_screen[pb_scr_text1];
+               #$newform .= "' METHOD=POST>\n";
+               echo "</FORM><FORM action='";
+               echo $pb_screen[pb_scr_text1];
+               echo "' name='";
+               echo $pb_screen[pb_scr_text2];
+               echo "' METHOD=POST";
+               echo ' onsubmit="return is_button()">', "\n";
+               $lastwrite = 'h';
+  
+               continue;
+            }
+
+            #
+            # TYPE = H1 - header level 1
+            #
+
+            if ($pb_screen[pb_scr_type] == "H1") {
+               echo "<h1>", "\n";
+               echo $pb_screen[pb_scr_text1];
+               echo "</h1>", "\n";
+               $lastwrite = 'h';
+               continue;
+            }
+
+            #
+            # TYPE = H2 - header level 2
+            #
+
+            if ($pb_screen[pb_scr_type] == "H2") {
+               echo "<h2>", "\n";
+               echo $pb_screen[pb_scr_text1];
+               echo " <font size=1.5> $pb_system_name ($pb_app[pb_app_number] $level)</font>";
+               echo "</h2>", "\n";
+               $lastwrite = 'h';
+               continue;
+            }
+
+            #
+            # TYPE = H3 - header level 3
+            #
+
+            if ($pb_screen[pb_scr_type] == "H3") {
+               echo "<h3>", "\n";
+               echo $pb_screen[pb_scr_text1];
+               echo "</h3>", "\n";
+               $lastwrite = 'h';
+               continue;
+            }
+
+            #
+            # TYPE = H4 - header level 4
+            #
+
+            if ($pb_screen[pb_scr_type] == "H4") {
+               echo "<h4>", "\n";
+               echo $pb_screen[pb_scr_text1];
+               echo "</h4>", "\n";
+               $lastwrite = 'h';
+               continue;
+            }
+
+            #
+            # move to next line/row
+            #
+
+            if ($pb_screen[pb_scr_line] > $line) {
+               if ($table_level > 0) {
+                  if ($line > 0) echo "</nobr></td></tr>", "\n";
+                  $line = $pb_screen[pb_scr_line];
+                  if ($screenloopcount%5==2 && $datastatus=="MULT") {
+                     echo "<tr><td>&nbsp;</td></tr><tr><td><nobr>";
+                  }
+                  else {
+                     echo "<tr><td><nobr>";
+                  }
+                  $lastwrite = '';
+                  $column=1;
+               }
+               else {
+                  if ($lastwrite !== 'h' && $line > 0) {
+                     echo "<br>", "\n";
+                  }
+                  $lastwrite = '';
+                  $line = $pb_screen[pb_scr_line];
+               }
+            }
+
+            #
+            # move to next column
+            #
+
+            while ($pb_screen[pb_scr_col] > $column) {
+               echo "</nobr></td><td><nobr>";
+               $column++;
+            }
+
+            # if MULT mode, redo taborder
+            if ($screenloop == 'MULT') {
+               $pb_screen[pb_scr_taborder] = 10000+($column*200)
+               +$screenloopcount;
+            }
+
+            #
+            # TYPE = FT - Database Function Call, output to text field
+            #
+
+            if ($pb_screen[pb_scr_type] == "FT") {
+               #echo $pb_screen[pb_scr_text1] . "\n";
+               $params = explode(" ",$pb_screen[pb_scr_text2], 10);
+               $wk_sql = param_substitute($pb_screen[pb_scr_text1],
+               $pb_screen[pb_scr_paramlist]);
+               #echo "<br> newsql=$sv_sql";
+               #$wk_sql = str_replace('$pass',$pass,$wk_sql);
+               #$sql[] = "=" .  $wk_sql;
+               #echo "<br> $wk_sql";
+               # only do lookup if at least substitution occurred
+               if ($wk_sql !== $pb_screen[pb_scr_text1]) {
+                  $funcq = $db->query($wk_sql);
+                  if (DB::iserror($funcq)) {
+                     echo "<br>", $wk_sql, "<br>", "\n";
+                     echo($funcq->getMessage());
+                  }
+                  if ($funcq->numRows() == 1) {
+                     $func = $funcq->fetchRow(DB_FETCHMODE_ASSOC);
+                     #var_dump($_POST);
+                     #var_dump($func);
+                     $out = $func[$pb_screen[pb_scr_fieldname1]];
+                     #echo "<br>out=" . $func[$pb_screen[pb_scr_fieldname1]];
+                     $_POST[$pb_screen[pb_scr_fieldname1]] = $func[$pb_screen[pb_scr_fieldname1]];
+                     #var_dump($_POST);
+                  }
+               }
+            }
+
+            #
+            # TYPE = TX - Column Text (independent of data)
+            #
+
+            if ($pb_screen[pb_scr_type] == "TX") {
+               echo $pb_screen[pb_scr_text1] . "\n";
+               if ($pb_screen[pb_scr_text1] == "<hr>") {
+                  $lastwrite = 'h';
+               }
+            }
+
+            #
+            # TYPE = RE - reset
+            #
+
+            if ($pb_screen[pb_scr_type] == "RE") {
+
+               echo "<input type=reset ";
+               if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                  echo " tabindex=$pb_screen[pb_scr_taborder] ";
+               }
+               echo " value='";
+               echo $pb_screen[pb_scr_text1] . "'>&nbsp;&nbsp;";
+            }
+
+            #
+            # TYPE = BT - Submit Button
+            # TYPE = BU - Generic Button
+            #
+
+            if ($pb_screen[pb_scr_type] == "BT" || $pb_screen[pb_scr_type] == "BU") {
+               #see if status supports this button
+               $newcommands = explode(" ",$pb_screen[pb_scr_text2], 2);
+               $buttonOK="Yes";
+               if (($newcommands[0] == "//UPDATE" || $newcommands[0] == "//DELETE"
+               || $newcommands[0] == "//LOCK" || $newcommands[0] == "//BLOCK")
+               && ($datastatus !== "DATA" && $datastatus !== "MULT")) $buttonOK="No";
+               if ($newcommands[0] == "//DELETE"
+               && $datastatus !== "DATA") $buttonOK="No";
+               if ($newcommands[0] == "//UPDATE"
+               && $datastatus !== "DATA") $buttonOK="No";
+               if ($newcommands[0] == "//LOCK"
+               && $datastatus !== "DATA") $buttonOK="No";
+               if ($newcommands[0] == "//BLOCK"
+               && $datastatus !== "MULT") $buttonOK="No";
+               if ($newcommands[0] == "//DELETE"
+               && $record_lock !== "Y") $buttonOK="No";
+               if ($newcommands[0] == "//UPDATE"
+               && $record_lock !== "Y") $buttonOK="No";
+               if ($newcommands[0] == "//LOCK"
+               && $record_lock !== "N") $buttonOK="No";
+               #echo "<br> $datastatus $status <br>";
+               if ($newcommands[0] == "//COPY"
+               && $datastatus == "") $buttonOK="No";
+               if ($newcommands[0] == "//INSERT"
+               && ($readonly == " readonly " || $datastatus == "DATA")) $buttonOK="No";
+               if ($prevent_button == 'Y' && $pb_screen[pb_scr_lastord] == 'N') $buttonOK = 'No';
+               if ($buttonOK == "No" ) continue;
+            }
+            if ($pb_screen[pb_scr_type] == "BT" || $pb_screen[pb_scr_type] == "BU"){
+               if ($buttonOK == "Yes") {
+                  #OK to do button
+                  $limit = $pb_screen[pb_scr_match];
+                  $datakey = $data[$pb_screen[pb_scr_fieldname2]];
+                  if (strlen($datakey) == 0) {
+                     $datakey = $data[$pb_screen[pb_scr_fieldname1]];
+                  }
+                  if (strlen($datakey) == 0) {
+                     $datakey = $_POST[$pb_screen[pb_scr_fieldname2]];
+                     $screenloopcount++;
+                  }
+                  if ($pb_screen[pb_scr_type] == "BT") {
+                     echo "<input type=submit name=mode ";
+                     if ($pb_screen[pb_scr_null] == 'N') {
+                        echo " onclick= 'return submit_check();' ";
+                     }
+                     else {
+                        echo " onclick= 'return submit_once();' ";
+                     }
+                  }
+                  else {
+                     echo "<input type=button name=button ";
+                     echo "onclick='$pb_screen[pb_scr_text2]' ";
+                  }
+                  if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                     echo " tabindex=$pb_screen[pb_scr_taborder] ";
+                  }
+                  echo " value='";
+                  if ($newcommands[0] == "//KEY") {
+                     echo $datakey . "'";
+                     $pb_screen[pb_scr_text1] =
+                     ereg_replace("//KEY","//KEY" . ($screenloopcount),
+                     $pb_screen[pb_scr_text1]);
+                  }
+                  else if ($newcommands[0] == "//ARRAYDEL") {
+                     $pb_screen[pb_scr_text1] = rtrim($pb_screen[pb_scr_text1]) . " "  . ($subloop+1);
+                     echo str_pad($pb_screen[pb_scr_text1],10) . "'";
+                  }
+                  else {
+                     echo str_pad($pb_screen[pb_scr_text1],10) . "'";
+                  }
+                  echo ' onMouseOver="button_live()"';
+                  echo ' onMouseOut="button_dead()"';
+                  echo ">\n";
+                  if (substr($pb_screen[pb_scr_text2],0,8) == "//DELETE") {
+                     echo "<input type=checkbox name=";
+                     echo ereg_replace(" ","_",$pb_screen[pb_scr_text1]) . '_delete_ok value="X">';
+                     echo "check here to confirm delete\n";
+                  }
+                  #echo "<br> searchlimit=$limit";
+                  if (substr($pb_screen[pb_scr_text2],0,9) == "//SEARCH "
+                  && $searchblocks > 0) {
+                     $checked = "checked";
+                     echo "</nobr>Limit search to: &nbsp;&nbsp;";
+                     for ($i=1;$i<=$searchblocks;$i++) {
+                        echo "<nobr><input type=radio name=searchblock";
+                        echo " $checked value=" . ($i) . ">";
+                        echo "Records " . ($i*$limit-$limit+1) . "-" . ($i*$limit) . "&nbsp;</nobr>\n";
+                        $checked = "";
+                     }
+                  }
+                  $limit = $pb_screen[pb_scr_match];
+                  #echo "<br>buttonlimit=$limit";
+                  if (substr($pb_screen[pb_scr_text2],0,9) == "//SEARCH "
+                  && $limit > 0) {
+                     echo "<br><nobr><input type=radio name=searchblock";
+                     echo " value='A'> Expand search limit to " .$limit*5 . "&nbsp;&nbsp;</nobr>";
+                  }
+                  if (substr($pb_screen[pb_scr_text2],0,9) == "//SEARCH "
+                  && $limit > 0) {
+                     $checked = "checked";
+                     echo "<nobr><input type=radio name=searchblock";
+                     echo " value='C'> Give total record count &nbsp;&nbsp;</nobr>";
+                     echo "<nobr><input type=radio name=searchblock";
+                     echo " value='X'> Show in blocks of $limit &nbsp;&nbsp;</nobr>";
+                     echo "<nobr><input type=radio name=searchblock";
+                     echo " value='Z'> Show all matching rows</nobr>";
+                  }
+                  echo "<input type=hidden name='";
+                  echo $pb_screen[pb_scr_text1] . "_command'";
+                  echo " value='" . ereg_replace("'","^",$pb_screen[pb_scr_text2]) . "'>";
+                  echo "<input type=hidden name='";
+                  echo $pb_screen[pb_scr_text1] . "_field1'";
+                  echo " value='" . $pb_screen[pb_scr_fieldname1] . "'>";
+                  echo "<input type=hidden name='";
+                  echo $pb_screen[pb_scr_text1] . "_field2'";
+                  echo " value='" . $pb_screen[pb_scr_fieldname2] . "'>";
+                  echo "<input type=hidden name='";
+                  echo $pb_screen[pb_scr_text1] . "_key'";
+                  echo " value='" . $data[$pb_screen[pb_scr_fieldname1]] . "'>";
+                  echo "<input type=hidden name='";
+                  echo $pb_screen[pb_scr_text1] . "_lastord'";
+                  echo " value='" . $pb_screen[pb_scr_lastord] . "'>";
+                  echo "<input type=hidden name='";
+                  echo $pb_screen[pb_scr_text1] . "_match'";
+                  echo " value='" . $pb_screen[pb_scr_match] . "'>";
+                  echo "<input type=hidden name='";
+                  echo $pb_screen[pb_scr_text1] . "_newlevel'";
+                  echo " value='" . htmlspecialchars($pb_screen[pb_scr_int1]) . "'>", "\n";
+                  if ($newcommands[0] == "//KEY") {
+                     echo "<input type=hidden name='";
+                     echo $datakey . "_key'";
+                     echo " value='" .  $pb_screen[pb_scr_text1]
+                     . "'>", "\n";
+                  }
+                  if ($debug == "Y") var_dump($pb_screen);
+               }
+               if ($pb_screen[pb_scr_datatype] == 'C') {
+                  # do checkbox for button
+                  echo "<input type=checkbox ";
+                  echo "name='$pb_screen[pb_scr_text1]";
+                  echo "_confirm' ";
+                  echo " $checked ";
+                  echo "value= 'X'> Check here to confirm";
+                  echo "<input type=hidden ";
+                  echo "name='$pb_screen[pb_scr_text1]";
+                  echo "_confirm_req' ";
+                  echo "value= 'X'>";
+               }
+            }
+
+            #
+            # TYPE = HD - carry over hidden field
+            #             Order:  current data, holdover data, carryover
+            #
+
+            if ($pb_screen[pb_scr_type] == "HD") {
+               #echo "<br>$pb_screen[pb_scr_fieldname1] is hidden";
+               echo "<input type=hidden name=" . $pb_screen[pb_scr_fieldname1];
+               if (strlen($data[$pb_screen[pb_scr_fieldname2]]) > 0)
+               echo " value='" . ereg_replace("'","&#039;",stripslashes($data[$pb_screen[pb_scr_fieldname2]])) . "'";
+               else if (strlen($_POST[$pb_screen[pb_scr_fieldname2]]) > 0)
+               echo " value='" . ereg_replace("'","&#039;",stripslashes($_POST[$pb_screen[pb_scr_fieldname2]])) . "'";
+               else echo " value='" . ereg_replace("'","&#039;",stripslashes($_POST[$pb_screen[pb_scr_fieldname1]])) . "'";
+               echo ">\n";
+            }
+
+            #
+            # TYPE = DE - load default value in edit mode
+            #             (generally) from hidden carryover field
+            #
+
+            if ($pb_screen[pb_scr_type] == "DE") {
+               if ($datastatus == "DATA" && $readonly !== ' readonly '
+               && isset($_POST[$pb_screen[pb_scr_fieldname2]])) {
+                  if (strlen($data[$pb_screen[pb_scr_fieldname1]]) == 0) {
+                     $data[$pb_screen[pb_scr_fieldname1]] =
+                     $_POST[$pb_screen[pb_scr_fieldname2]];
+                     echo "<font color=GREEN>Default</font>";
+                  }
+               }
+            }
+
+            #
+            # TYPE = CP - Copy $data value to another field
+            #
+
+            if ($pb_screen[pb_scr_type] == "CP") {
+               $data[$pb_screen[pb_scr_fieldname2]] = $data[$pb_screen[pb_scr_fieldname1]];
+            }
+
+            #
+            # TYPE = LD - Load value from another field
+            #             order=$data,$_POST
+            #
+
+            if ($pb_screen[pb_scr_type] == "LD") {
+               if (strlen($data[$pb_screen[pb_scr_fieldname1]]) == 0)
+               $data[$pb_screen[pb_scr_fieldname1]] = $data[$pb_screen[pb_scr_fieldname2]];
+               if (strlen($data[$pb_screen[pb_scr_fieldname1]]) == 0)
+               $data[$pb_screen[pb_scr_fieldname1]] = $_POST[$pb_screen[pb_scr_fieldname2]];
+            }
+
+            #
+            # TYPE = IM - Display value (Image) of non-database field
+            #
+
+            if ($pb_screen[pb_scr_type] == "IM") {
+               echo $pb_screen[pb_scr_text1];
+               echo $_POST[$pb_screen[pb_scr_fieldname1]];
+            }
+
+            #
+            # TYPE = HX - Display database field in hex format
+            #
+
+            if ($pb_screen[pb_scr_type] == "HX") {
+               echo printf('%x',$data[$pb_screen[pb_scr_fieldname1]]);
+            }
+
+            #
+            # TYPE = CX - Text mapped Check Box
+            #
+
+            if ($pb_screen[pb_scr_type] == "CX") {
+               $checked='';
+               if (strpos(" " . $data[$pb_screen[pb_scr_fieldname1]],
+               $pb_screen[pb_scr_text1],1) > 0) $checked = ' checked ';
+               echo "<input type=checkbox name='$pb_screen[pb_scr_fieldname1]";
+               echo "_$pb_screen[pb_scr_int1]' $disabled $checked ";
+               if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                  echo " tabindex=$pb_screen[pb_scr_taborder] ";
+               }
+               echo "value='$pb_screen[pb_scr_text1]'>";
+               echo "$pb_screen[pb_scr_text2]&nbsp;&nbsp;\n";
+            }
+
+            #
+            # TYPE = PS - Start Pulldown
+            #
+
+            if ($pb_screen[pb_scr_type] == "PS") {
+               $maxlen = max($pb_screen[pb_scr_int1],1);
+               $size = max(1,$maxlen);
+               if (strlen($pb_screen[pb_scr_int2]) > 0) $maxlen = $pb_screen[pb_scr_int2];
+               if ($readonly !== ' readonly ') echo "<font color='$BLUE'>*</font>";
+               else echo "&nbsp;&nbsp;";
+               echo "<select $disabled name=" . $pb_screen[pb_scr_fieldname1];
+               if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                  echo " tabindex=$pb_screen[pb_scr_taborder] ";
+               }
+
+               if ($pb_screen[pb_scr_default] == '__carryover__') {
+                  #$_POST[$pb_screen[pb_scr_fieldname1]] = '';
+                  if (strlen($pb_screen[pb_scr_datatype]) > 0 
+                  && $pb_screen[pb_scr_datatype] !== ' ') {
+                     $DEFAULTS[$pb_screen[pb_scr_fieldname1]]
+                     = $_POST['__default__' . $pb_screen[pb_scr_fieldname1]];
+                  }
+                  if (strlen($_POST[$pb_screen[pb_scr_fieldname1]]) == 0) {
+                     $_POST[$pb_screen[pb_scr_fieldname1]]
+                     = $_POST['__default__' . $pb_screen[pb_scr_fieldname1]];
+                     $_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                     = 'x';
+                  }
+               }
+               #
+               # see if table or array lookup exists
+               #
+
+               if ($pb_screen[pb_scr_datatype] == 'L') {
+                  #invoke table lookup javascript code
+                  echo " onchange=" . '"' .
+                  "return table_lookup(window.document.pbform.$pb_screen[pb_scr_fieldname1]);" . '"';
+               }
+
+               if ($pb_screen[pb_scr_datatype] == 'A') {
+                  #invoke array lookup javascript code
+                  $param1= "window.document.pbform.$pb_screen[pb_scr_fieldname1]";
+                  $param2= "window.document.pbform.$pb_screen[pb_scr_fieldname2]";
+                  echo " onchange=" . '"'
+                  . "return array_lookup("
+                  . "$param1,"
+                  . "$param2,"
+                  . "window.document.pbform.$pb_screen[pb_scr_lastord],"
+                  . "'$pb_screen[pb_scr_text1]',$pb_screen[pb_scr_text2]);" . '"';
+               }
+
+               if ($pb_screen[pb_scr_datatype] == 'B') {
+                  #invoke array lookup javascript code, reversed parameters
+                  $param1= "window.document.pbform.$pb_screen[pb_scr_fieldname1]";
+                  $param2= "window.document.pbform.$pb_screen[pb_scr_fieldname2]";
+                  echo " onchange=" . '"'
+                  . "return array_lookup("
+                  . "$param2,"
+                  . "$param1,"
+                  . "window.document.pbform.$pb_screen[pb_scr_lastord],"
+                  . "'$pb_screen[pb_scr_text1]',$pb_screen[pb_scr_text2]);" . '"';
+               }
+
+               if ($pb_screen[pb_scr_datatype] == '1') {
+                  #invoke array lookup javascript code, null 2nd parameter
+                  $param1= "window.document.pbform.$pb_screen[pb_scr_fieldname1]";
+                  echo " onchange=" . '"'
+                  . "return array_lookup("
+                  . "$param1,"
+                  . "window.document.pbform.null,"
+                  . "window.document.pbform.$pb_screen[pb_scr_lastord],"
+                  . "'$pb_screen[pb_scr_text1]',$pb_screen[pb_scr_text2]);" . '"';
+               }
+
+               if (strlen($pb_screen[pb_scr_math1]) > 1) {
+                  #invoke math script
+                  echo " onblur=" . '"' .
+                  "return do_math1();" . '"';
+               }
+
+               echo ">\n";
+            }
+
+            #
+            # TYPE = PO - Pulldown Option Entry
+            #
+
+            if ($pb_screen[pb_scr_type] == "PO") {
+               #echo "<br> post= " . $_POST[$pb_screen[pb_scr_fieldname1]] ;
+               #echo "<br> data= " . $data[$pb_screen[pb_scr_fieldname1]] ;
+               #echo "<br> field= " . $pb_screen[pb_scr_text1] ;
+               #echo "<br> val= " . $pb_screen[pb_scr_text2] ;
+               $selected = '';
+               if (trim($_POST[$pb_screen[pb_scr_fieldname1]]) == trim($pb_screen[pb_scr_text1]))
+               $selected = ' SELECTED ';
+               if (trim($data[$pb_screen[pb_scr_fieldname1]]) == trim($pb_screen[pb_scr_text1]))
+               $selected = ' SELECTED ';
+               echo "<option value='" . $pb_screen[pb_scr_text1] . "' $selected >"
+               . $pb_screen[pb_scr_text2] . "</option>" . "\n";
+            }
+
+            #
+            # TYPE = PQ - Pulldown Options Query
+            #
+
+            if ($pb_screen[pb_scr_type] == "PQ") {
+               #echo "<br> post= " . $_POST[$pb_screen[pb_scr_fieldname1]] ;
+               #echo "<br> data= " . $data[$pb_screen[pb_scr_fieldname1]] ;
+               #echo "<br> field= " . $pb_screen[pb_scr_text1] ;
+               #echo "<br> val= " . $pb_screen[pb_scr_text2] ;
+               $wk_sql = param_substitute($pb_screen[pb_scr_text1],
+               $pb_screen[pb_scr_paramlist]);
+               #var_dump($look2);
+               $x=debug_out("PQ-SQL=$wk_sql");
+               echo "<br>PQ=$wk_sql";
+               $pullq = $db->query($wk_sql);
+               if (DB::iserror($pullq)) {
+                  echo "<br>", $wk_sql;
+                  echo($pullq->getMessage());
+               }
+               else while ($tabval = $pullq->fetchRow(DB_FETCHMODE_ASSOC)) {
+                  $selected = '';
+                  if ($_POST[$pb_screen[pb_scr_fieldname1]] == $tabval[val])
+                  $selected = ' SELECTED ';
+                  if ($data[$pb_screen[pb_scr_fieldname1]] == $tabval[val])
+                  $selected = ' SELECTED ';
+                  echo "<option value='" . $tabval[val] . "' $selected >"
+                  . $tabval[descr] . "</option>" . "\n";
+               }
+            }
+
+            #
+            # TYPE = PE - End Pulldown
+            #
+
+            if ($pb_screen[pb_scr_type] == "PE") {
+               echo "</select>" . "\n";
+               # carryover and check box section
+               if ($pb_screen[pb_scr_default] == '__carryover__') {
+                  $checked='';
+                  if ( $_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                  == 'x')
+                  $checked = " checked ";
+                  if (strlen($_POST[$pb_screen[pb_scr_fieldname1]]) < 1)
+                  $checked = '';
+                  echo "<input type=checkbox name='__isdefault__$pb_screen[pb_scr_fieldname1]'";
+                  echo " $checked value='x'> Default Value\n";
+                  if ($_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                  == 'x') $_POST['__default__' . $pb_screen[pb_scr_fieldname1]]
+                  = $_POST[$pb_screen[pb_scr_fieldname1]];
+               }
+            }
+
+            #
+            # TYPE = JA - include Javascript code
+            #
+
+            if ($pb_screen[pb_scr_type] == "JA") {
+               echo '<script language ="Javascript">', "\n";
+               echo $pb_screen[pb_scr_text1];
+               echo "\n</script>" . "\n";
+            }
+
+            #
+            # TYPE = J1 - define 1 dimensional Javascript Array
+            #
+
+            if ($pb_screen[pb_scr_type] == "J1") {
+
+               $wk_sql = $pb_screen[pb_scr_text1];
+               $sv_sql = $wk_sql;
+               #var_dump($params);
+               #echo "<br>SQL=$wk_sql";
+               #var_dump($look);
+               #echo "post ", $_POST[$params[0]];
+               #echo "data ", $data[$params[3]];
+               #echo "look ", $look[$params[6]];
+               $wk_sql = param_substitute($wk_sql,
+               $pb_screen[pb_scr_paramlist]);
+               $SQL = $wk_sql;
+               #echo "<br>SQL=$SQL";
+               echo '<script language ="Javascript">', "\n";
+               echo "var $pb_screen[pb_scr_fieldname1] = new Array();";
+               $tableq = $db->query($SQL);
+               if (DB::iserror($tableq)) {
+                  echo "<br>", $SQL;
+                  echo($tableq->getMessage());
+               }
+               else {
+                  while ($tabval = $tableq->fetchRow(DB_FETCHMODE_ASSOC)) {
+                     echo  "$pb_screen[pb_scr_fieldname1]['$tabval[t1]'] = '$tabval[t2]';";
+                  }
+               }
+               echo "</script>" . "\n";
+            }
+
+            #
+            # TYPE = J2 - define 2 dimensional Javascript Array
+            #
+
+            if ($pb_screen[pb_scr_type] == "J2") {
+
+               $params = explode(" ",$pb_screen[pb_scr_text2], 10);
+               $wk_sql = $pb_screen[pb_scr_text1];
+               $sv_sql = $wk_sql;
+               #var_dump($params);
+               #echo "<br>SQL=$wk_sql";
+               #var_dump($look);
+               #echo "post ", $_POST[$params[0]];
+               #echo "data ", $data[$params[3]];
+               #echo "look ", $look[$params[6]];
+               $wk_sql = param_substitute($wk_sql,
+               $pb_screen[pb_scr_paramlist]);
+               $SQL = $wk_sql;
+               #echo "<br>SQL=$SQL";
+               echo '<script language ="Javascript">', "\n";
+               echo "var $pb_screen[pb_scr_fieldname1] = new Array();";
+               $tableq = $db->query($SQL);
+               if (DB::iserror($tableq)) {
+                  echo "<br>", $SQL;
+                  echo($tableq->getMessage());
+               }
+               else {
+                  while ($tabval = $tableq->fetchRow(DB_FETCHMODE_ASSOC)) {
+                     echo  "$pb_screen[pb_scr_fieldname1]['$tabval[t1]$tabval[t2]'] = '$tabval[t3]';";
+                  }
+               }
+               echo "</script>" . "\n";
+            }
+
+            #
+            # TYPE = RB - Radio Button
+            #
+
+            if ($pb_screen[pb_scr_type] == "RB") {
+               $maxlen = max($pb_screen[pb_scr_int1],1);
+               $size = max(1,$maxlen);
+               if (strlen($pb_screen[pb_scr_int2]) > 0) $maxlen = $pb_screen[pb_scr_int2];
+               #if (1==1) echo "<font color='BLUE'>*</font>";
+               #else echo "&nbsp;&nbsp;";
+               echo "<nobr><input type=radio name=" . $pb_screen[pb_scr_fieldname1] ;
+               if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                  echo " tabindex=$pb_screen[pb_scr_taborder] ";
+               }
+               $checked = '';
+               if ($_POST[$pb_screen[pb_scr_fieldname1]] == $pb_screen[pb_scr_text1])
+               $checked = ' CHECKED ';
+               else if ($data[$pb_screen[pb_scr_fieldname1]] == $pb_screen[pb_scr_text1])
+               $checked = ' CHECKED ';
+               else if (strlen($data[$pb_screen[pb_scr_fieldname1]]) == 0
+               && strlen($_POST[$pb_screen[pb_scr_fieldname1]]) == 0
+               && $pb_screen[pb_scr_match] == 'DEF')
+               $checked = ' CHECKED ';
+               echo " $disabled $checked value='" . $pb_screen[pb_scr_text1] . "'>"
+               . $pb_screen[pb_scr_text2] . "</nobr>\n";
+            }
+
+            #
+            # TYPE = IN - input field (non-database field)
+            # TYPE = IX - readonly input field (non-database field)
+            #
+
+            if ($pb_screen[pb_scr_type] == "IN"
+            || $pb_screen[pb_scr_type] == "IX") {
+               $readonly2 = $readonly;
+               if ($pb_screen[pb_scr_type] == 'IX') {
+                  $readonly2 = ' readonly ';
+               }
+               $maxlen = max(abs($pb_screen[pb_scr_int1]),1);
+               if ($pb_screen[pb_scr_int1] < 0) $maxlen=999;
+               if (strlen($pb_screen[pb_scr_int2]) > 0) $maxlen = $pb_screen[pb_scr_int2];
+               $size = max(4,$maxlen);
+               if ($readonly2 !== ' readonly ') echo "<font color='$BLUE'>*</font>";
+               else echo "&nbsp;&nbsp;";
+               # pick up default value if non-zero length and POST length = 0
+               if (strlen($pb_screen[pb_scr_default]) > 0
+               && trim($readonly2) !== 'readonly'
+               &&  $_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]] !== 'x'
+               && (!isset($_POST[$pb_screen[pb_scr_fieldname1]])
+               || strlen($_POST[$pb_screen[pb_scr_fieldname1]]) == 0
+               || $command == '//GOTOC')) {
+                  $_POST[$pb_screen[pb_scr_fieldname1]]
+                  = $pb_screen[pb_scr_default];
+                  #var_dump($_POST);
+                  if ($pb_screen[pb_scr_default] == '__carryover__') {
+                     $_POST[$pb_screen[pb_scr_fieldname1]] = '';
+                     $_POST[$pb_screen[pb_scr_fieldname1]]
+                     = $_POST['__default__' . $pb_screen[pb_scr_fieldname1]];
+                     $_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                     = 'x';
+                  }
+               }
+               $size2 = $size;
+               if ($pb_screen[pb_scr_int2] < 0) {
+                  $size = 60;
+                  $maxlen = $size2;
+               }
+           
+               if ($size <61) {
+                  echo "<input type=text name=" . $pb_screen[pb_scr_fieldname1];
+                  echo " $readonly2 size=$size2 maxlength=$maxlen ";
+                  if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                     echo " tabindex=$pb_screen[pb_scr_taborder] ";
+                  }
+                  if ($command !== "//GOTOC"
+                  || strlen($pb_screen[pb_scr_default]) > 0) {
+                     echo " value='" . ereg_replace("'","&#039;",stripslashes($_POST[$pb_screen[pb_scr_fieldname1]])) . "'";
+                  }
+                  echo ">\n";
+                  if ($debug == "Y") {
+                     echo "length = ", strlen(stripslashes($_POST[$pb_screen[pb_scr_fieldname1]]));
+                  }
+                  if (substr($pb_screen[pb_scr_math2],0,1) == '+')
+                  $math2tot = $math2tot+$_POST[$pb_screen[pb_scr_fieldname1]];
+                  if (substr($pb_screen[pb_scr_math2],0,1) == '-')
+                  $math2tot = $math2tot-$_POST[$pb_screen[pb_scr_fieldname1]];
+               }
+               else {  #size > 60 -- do textarea
+                  $rows = ceil($maxlen/40);
+                  echo "<TEXTAREA name=" . $pb_screen[pb_scr_fieldname1];
+                  if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                     echo " tabindex=$pb_screen[pb_scr_taborder] ";
+                  }
+                  if ($pb_screen[pb_scr_notes] == 'physical' 
+                  || $pb_screen[pb_scf_notes] == 'virtual') 
+                     echo " $pb_screen[pb_scr_notes] ";
+                  echo " $readonly2 rows=$rows cols=40>", "\n";
+                  echo  ereg_replace("'","&#039;",stripslashes($_POST[$pb_screen[pb_scr_fieldname1]]));
+                  echo "</TEXTAREA>", "\n";
+               }
+               # carryover and check box section
+               if ($pb_screen[pb_scr_default] == '__carryover__') {
+                  $checked='';
+                  if ( $_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                  == 'x')
+                  $checked = " checked ";
+                  if (strlen($_POST[$pb_screen[pb_scr_fieldname1]]) < 1)
+                  $checked = '';
+                  echo "<input type=checkbox name='__isdefault__$pb_screen[pb_scr_fieldname1]'";
+                  echo " $checked value='x'> Default Value\n";
+                  if ($_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                  == 'x') $_POST['__default__' . $pb_screen[pb_scr_fieldname1]]
+                  = $_POST[$pb_screen[pb_scr_fieldname1]];
+               }
+
+            }
+
+            # Type = PA - display data from serialized php array
+            if ($pb_screen[pb_scr_type] == "PA") {
+               unset($tmp_array);
+               $tmp_array = unserialize($data[$pb_screen[pb_scr_fieldname1]]);
+               echo $tmp_array[$pb_screen[pb_scr_fieldname2]];
+            }
+        
+
+            #
+            # TYPE = ID - input field (database field)
+            # TYPE = IZ - input field (database field, null/zero only)
+            # TYPE = IR - input field (database field), readonly
+            # TYPE = KY - input field (database primary key field)
+            #
+
+            if ($pb_screen[pb_scr_type] == "ID"
+            || $pb_screen[pb_scr_type] == "IR"
+            || $pb_screen[pb_scr_type] == "IZ"
+            || $pb_screen[pb_scr_type] == "KY") {
+
+
+               $maxlen = max(abs($pb_screen[pb_scr_int1]),1);
+               $size = max(4,$maxlen);
+               if ($pb_screen[pb_scr_int1] < 0) $maxlen=999;
+               if (strlen($pb_screen[pb_scr_int2]) > 0) $maxlen = $pb_screen[pb_scr_int2];
+               $readonly2 = $readonly;
+               $warning = "";
+               #if ($pb_screen[pb_scr_type] == "KY" && $command == "//LOCK")
+               if ($pb_screen[pb_scr_type] == "KY") {
+                  $readonly2 = " readonly  ";
+               }
+               if ($pb_screen[pb_scr_type] == "KY"
+               && $pb_screen[pb_scr_fieldname2] > ($permission_level)
+               && $datastatus !== "DATA") {
+                  $readonly2 = " readonly ";
+               }
+               if ($blockmode == "Y") $readonly2="";
+               if ($readonly2 !== " readonly " && $pb_screen[pb_scr_type] == "KY") {
+                  $warning = $pb_screen[pb_scr_text1];
+               }
+               if ($pb_screen[pb_scr_type] == "IR") $readonly2 = " readonly ";
+               if ($pb_screen[pb_scr_type] == "IZ") {
+                  #if null or zero, allow input otherwise readonly
+                  if (strlen($data[$pb_screen[pb_scr_fieldname1]]) == 0
+                  || (is_numeric($data[$pb_screen[pb_scr_fieldname1]])
+                  && $data[$pb_screen[pb_scr_fieldname1]] == 0)) {
+                     #not readonly
+                     $readonly2 = " onchange='{do_submit();}' ";
+                     $prevent_button = 'Y';
+                     echo "<font color=red>=></font>";
+                  }
+                  else {
+                     $readonly2 = " readonly ";
+                  }
+               }
+
+               #echo "<br> readonly = $readonly";
+
+               # pick up default value if non-zero length and POST length = 0
+               if (strlen($pb_screen[pb_scr_default]) > 0
+               && trim($readonly2) !== 'readonly'
+               &&  $_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]] !== 'x'
+               && (!isset($_POST[$pb_screen[pb_scr_fieldname1]])
+               || strlen($_POST[$pb_screen[pb_scr_fieldname1]]) == 0
+               || $command == '//GOTOC')) {
+                  $data[$pb_screen[pb_scr_fieldname1]]
+                  = $pb_screen[pb_scr_default];
+                  #var_dump($_POST);
+                  if ($pb_screen[pb_scr_default] == '__carryover__') {
+                     $data[$pb_screen[pb_scr_fieldname1]] = '';
+
+                     $data[$pb_screen[pb_scr_fieldname1]]
+                     = $_POST['__default__' . $pb_screen[pb_scr_fieldname1]];
+                     $_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                     = 'x';
+
+
+                  }
+               }
+               $size2 = $size;
+               if ($pb_screen[pb_scr_int2] < 0) {
+                  $size = 60;
+                  $maxlen = $size2;
+               }
+   
+               if ($size <61) {
+                  if ($readonly2 !== " readonly "
+                  && $pb_screen[pb_scr_type] !== 'KY') {
+                     echo "<font color='$BLUE'>*</font>";
+                  }
+                  else if ($datastatus !== 'MULT') echo "&nbsp;&nbsp;";
+                  if ($datastatus == "MULT" && $pb_screen[pb_scr_type] == "ID"
+                  && $blockmode == "Y") {
+                     echo "<input type=text name="
+                     . "//KEY" . ($screenloopcount) . "_"
+                     . $pb_screen[pb_scr_fieldname1];
+                  }
+                  else {
+                     echo "<input type=text name=" . $pb_screen[pb_scr_fieldname1];
+                  }
+                  echo " size=$size2 maxlength=$maxlen " . $readonly2;
+                  if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                     echo " tabindex=$pb_screen[pb_scr_taborder] ";
+                  }
+
+                  #
+                  # - datatype validation code goes here
+                  #
+
+                  if ($pb_screen[pb_scr_datatype] == 'D') {
+                     #date field, call date validation javascript code
+                     echo " onchange=" . '"' .
+                     "return force_date_valid(window.document.pbform.$pb_screen[pb_scr_fieldname1]);" . '"';
+                     echo " onblur=" . '"' .
+                     "force_date_valid(window.document.pbform.$pb_screen[pb_scr_fieldname1])" . '" ';
+                  }
+
+                  if ($pb_screen[pb_scr_datatype] == '$') {
+                     #dollar field, use dollar validation javascript code
+                     echo " onchange=" . '"' .
+                     "return force_dollar(window.document.pbform.$pb_screen[pb_scr_fieldname1]);" . '"';
+                     #echo " onblur=" . '"' .
+                     #"return force_dollar(window.document.pbform.$pb_screen[pb_scr_fieldname1]);" . '"';
+                  }
+
+                  if ($pb_screen[pb_scr_datatype] == 'I') {
+                     #Integer field, use integer validation javascript code
+                     echo " onchange=" . '"' .
+                     "force_integer(window.document.pbform.$pb_screen[pb_scr_fieldname1])" . '"';
+                     echo " onblur=" . '"' .
+                     "force_integer(window.document.pbform.$pb_screen[pb_scr_fieldname1])" . '"';
+                  }
+
+                  if ($pb_screen[pb_scr_datatype] == 'L') {
+                     #invoke table lookup javascript code
+                     echo " onchange=" . '"' .
+                     "return table_lookup(window.document.pbform.$pb_screen[pb_scr_fieldname1]);" . '"';
+                  }
+
+                  if (strlen($pb_screen[pb_scr_math1]) > 1) {
+                     #invoke math script
+                     echo " onblur=" . '"' .
+                     "return do_math1()" . '"';
+                  }
+                  if ($command !== "//GOTOCXX") {
+                     if (substr($pb_screen[pb_scr_math2],0,1) == '=')
+                     $data[$pb_screen[pb_scr_fieldname1]] = trim(sprintf('%6.2f',$math2tot)) ;
+                     echo " value='" . ereg_replace("'","&#039;",stripslashes($data[$pb_screen[pb_scr_fieldname1]])) . "'";
+                     if (substr($pb_screen[pb_scr_math2],0,1) == '+')
+                     $math2tot = $math2tot+$data[$pb_screen[pb_scr_fieldname1]];
+                     if (substr($pb_screen[pb_scr_math2],0,1) == '-')
+                     $math2tot = $math2tot-$data[$pb_screen[pb_scr_fieldname1]];
+                  }
+                  echo ">\n";
+                  echo $warning;
+                  if ($debug == "Y") {
+                     echo "length = ", strlen(stripslashes($data[$pb_screen[pb_scr_fieldname1]]));
+                  }
+               }
+               else {   # size > 60 -- textarea
+                  if ($readonly2 !== " readonly ") echo "<font color='$BLUE'>*</font>";
+                  else if ($datastatus !== 'MULT') echo "&nbsp;&nbsp;";
+                  $rows = ceil($maxlen/40);
+                  #echo "$rows $maxlen ";
+                  if ($datastatus == "MULT" && $pb_screen[pb_scr_type] == "ID"
+                  && $blockmode == "Y") {
+                     echo "<TEXTAREA name="
+                     . "//KEY" . ($screenloopcount) . "_"
+                     . $pb_screen[pb_scr_fieldname1];
+                  }
+                  else {
+                     echo "<TEXTAREA name=" . $pb_screen[pb_scr_fieldname1];
+                  }
+
+                  if (strlen($pb_screen[pb_scr_taborder]) > 0) {
+                     echo " tabindex=$pb_screen[pb_scr_taborder] ";
+                  }
+                  echo " $readonly2 rows=$rows cols=40>", "\n";
+                  echo  ereg_replace("'","&#039;",stripslashes($data[$pb_screen[pb_scr_fieldname1]]));
+                  echo "</TEXTAREA>", "\n";
+               }
+               # carryover and check box section
+               if ($pb_screen[pb_scr_default] == '__carryover__') {
+                  $checked='';
+                  if ( $_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                  == 'x')
+                  $checked = " checked ";
+                  if (strlen($data[$pb_screen[pb_scr_fieldname1]]) < 1)
+                  $checked = '';
+                  if (trim($readonly2) !== 'readonly') {
+                     echo "<input type=checkbox name='__isdefault__$pb_screen[pb_scr_fieldname1]'";
+                     echo " $checked value='x'> Default Value\n";
+                     if ($_POST['__isdefault__' . $pb_screen[pb_scr_fieldname1]]
+                     == 'x') $_POST['__default__' . $pb_screen[pb_scr_fieldname1]]
+                     = $data[$pb_screen[pb_scr_fieldname1]];
+                  }
+               }
+
+            }
+
+            #
+            # TYPE = NR - Display field from non-database field
+            #
+
+            if ($pb_screen[pb_scr_type] == "NR") {
+               if ($pb_screen[pb_scr_seq] > 1) echo "&nbsp;";
+               if ($datastatus == "DATA") echo "&nbsp;&nbsp;";
+               echo $_POST[$pb_screen[pb_scr_fieldname1]];
+               if (substr($pb_screen[pb_scr_math2],0,1) == '+')
+               $math2tot = $math2tot+$data[$pb_screen[pb_scr_fieldname1]];
+               if (substr($pb_screen[pb_scr_math2],0,1) == '-')
+               $math2tot = $math2tot-$data[$pb_screen[pb_scr_fieldname1]];
+            }
+
+            #
+            # TYPE = DR - Display field from current data row
+            #
+
+            if ($pb_screen[pb_scr_type] == "DR") {
+               if ($pb_screen[pb_scr_seq] > 1) echo "&nbsp;";
+               if ($datastatus == "DATA") echo "&nbsp;&nbsp;";
+               echo $data[$pb_screen[pb_scr_fieldname1]];
+            }
+
+            #
+            # Type = M1 - Compute Math Field 1
+            #
+
+            if ($pb_screen[pb_scr_type] == "M1") {
+               echo $pb_screen[pb_scr_text1];
+            }
+
+            #
+            # TYPE = BM - Enable Block Update Mode
+            #
+
+            if ($pb_screen[pb_scr_type] == "BM") {
+               $blockmode = "Y";;
+            }
+
+            #
+            # TYPE = LR - Display field from current lookup row
+            #
+
+            if ($pb_screen[pb_scr_type] == "LR") {
+
+               if ($pb_screen[pb_scr_seq] > 1) echo "&nbsp;";
+               if ($pb_screen[pb_scr_int1] == 2)
+               $lr_data = $look2[$pb_screen[pb_scr_fieldname1]];
+               else $lr_data = $look[$pb_screen[pb_scr_fieldname1]];
+               if (strlen(lr_data) == 0) $lr_data = $pb_screen[pb_scr_default];
+               echo $lr_data;
+               echo $pb_screen[pb_scr_default];
+            }
+
+            #
+            # TYPE = LK - look up secondary search record in database
+            #
+
+            if ($pb_screen[pb_scr_type] == "LK" ) {
+               $look2=$look;
+               unset ($look);
+               $SQL = param_substitute($pb_screen[pb_scr_text2],
+               $pb_screen[pb_scr_paramlist]);
+               #echo "<br> $SQL";
+               $lookq = $db->query($SQL);
+               if (DB::iserror($lookq)) {
+                  echo "<br>", $SQL, "<br>", "\n";
+                  echo($lookq->getMessage());
+               }
+               else {
+                  $look = $lookq->fetchRow(DB_FETCHMODE_ASSOC);
+                  #var_dump($look);
+               }
+            }
+
+         } # end of array processing loop
+
+      } # end of subscript processing loop
+
+      #system("/bin/echo 'end of array loop ' $arrayloop");
+
+   } # end of screen painting inner loop
+
+   if ($screenloop == "PRE") $screenloop = "MULT";
+
+   if ($screenloop == "MULT" ) {
+      unset ($data);
+      $data = $fetch->fetchRow(DB_FETCHMODE_ASSOC);
+      $multdata_even = !$multdata_even;
+      $screenloopcount++;
+      $rowcount++;
+      # limit to MULT mode
+      if ($rowcount > $wklimit2) $screenloop = "POST";
+      if (count($data) == 0) $screenloop = "POST";
+   }
+   else $screenloop = "Done";
+
+} #end of multiple row while loop
+
+#
+# do carryover of default fields from $_POST
+#
+foreach ($_POST as $mythis_key=>$mythis_param) {
+   if (substr($mythis_key,0,11) == '__default__' ) {
+      #echo "<br>ky=$mythis_key";
+      #echo "<br>param=$mythis_param";
+      #echo "def=" . $_POST['__isdefault__' . substr($mythis_key,11)];
+      if ($_POST['__isdefault__' . substr($mythis_key,11)]
+      == 'x' && isset($_POST[substr($mythis_key,11)])) {
+         $mythis_param= $_POST[substr($mythis_key,11)];
+         #echo "<br>==$mythis_param";
+      }
+      #if ($mythis_param == 'NULL') $mythis_param='';
+      #echo "<br>-$mythis_param-";
+      echo "<input type=hidden name='$mythis_key' value='" .
+      ereg_replace("'","&#039;",stripslashes($mythis_param)) . "'>";
+   }
+}
+
+#var_dump($_POST);
+
+
+#
+# end of page, give program banner for level 0 only
+#
+
+if ($level == 0) {
+   echo "<hr>";
+   echo "Postbrowse Version 1.07a $pb_system_name";
+   echo "<br>Copyright 2005, Tailored Software Services, Inc.";
+   echo "<br>counter = $counter<br>";
+   echo "<h5> PRODUCTION VERSION $pb_user[pb_user_comment] $level $newlevel $pb_app[pb_app_number] $permission_level $app_perm $timeout </h5>";
+   echo "<hr>";
+}
+
+echo '<input type=hidden name=sv_level value="' . $level . '">';
+echo '<input type=hidden name=usertimeout value="' . $timeout . '">';
+echo '<input type=hidden name=DEBUG value="' . $debug . '">';
+echo '<input type=hidden name=permission_level value="' . $permission_level . '">';
+echo '<input type=hidden name=current_user value="' . $current_user[current_user] . '">';
+
+$endtime = microtime();
+#var_dump($endtime);
+echo '<script language ="Javascript">', "\n";
+echo "
+
+function array_lookup(tabvalue1, tabvalue2, outvalue, defaultval, arrayname) {
+   var tabx;
+   var wkval;
+   //alert(defaultval);
+   tabx=tabvalue1.value + tabvalue2.value;
+   //alert(tabx);
+   wkval=defaultval;
+   wkval = arrayname[tabx];
+   //alert(wkval);
+   if (wkval == null) wkval=defaultval;
+   outvalue.value = wkval;
+   if (math1 !== null) {do_math1();}
+   return true;
+}
+";
+
+#echo '<script language ="Javascript">', "\n";
+echo "
+function init_any_fields() {
+   ";
+   if (isset($DEFAULTS)) {
+      foreach($DEFAULTS as $default_key=>$default_val) {
+         #echo "window.document.pbform.$default_key.value = '-W';";
+         echo "window.document.pbform.$default_key.onchange();\n";
+      }
+   }
+   echo "
+   return true;
+}
+function submit_check() {
+   var wk_val;
+   if (first_time && on_button) {
+      any_null=false;
+      any_invalid=false;
+      ";
+      if (isset($NULLS)) {
+         foreach ($NULLS as $nullkey=>$nullval) {
+            echo "wk_val=window.document.pbform.$nullkey.value;\n";
+            #echo "alert(wk_val.length);\n";
+            echo "if (wk_val.length < 1) {
+               any_null=true;
+            }\n";
+         }
+      }
+      if (isset($DATES)) {
+         foreach ($DATES as $nullkey=>$nullval) {
+            echo "if (!check_date_valid(window.document.pbform.$nullkey)) any_invalid=true;\n";
+         }
+      }
+      if (isset($INTEGERS)) {
+         foreach ($INTEGERS as $nullkey=>$nullval) {
+            echo "if (!check_int(window.document.pbform.$nullkey)) any_invalid=true;\n";
+         }
+      }
+      if (isset($DOLLARS)) {
+         foreach ($DOLLARS as $nullkey=>$nullval) {
+            echo "if (!check_dollar(window.document.pbform.$nullkey)) any_invalid=true;\n";
+         }
+      }
+      echo "
+      if (any_null) {
+         alert('Fill in Required Fields');
+         return false;
+      }
+      if (any_invalid) {
+         alert('Invalid data fields need to be corrected');
+         return false;
+      }
+      first_time=false;
+      return true;
+   }
+   if (on_button) {
+      alert ('2nd button click was ignored!');
+   }
+   return false;
+}
+";
+
+echo '</script>', "\n";
+#echo '<script language ="Javascript">', "\n";
+#echo "window.history.forward(1);";
+#echo '</script>', "\n";
+echo "
+<script type='text/javascript'>
+  <!--
+  var fieldColl = document.getElementsByTagName('input');
+  for (i=0; i<fieldColl.length; i++) {
+      if (fieldColl.item(i).type != 'submit') {
+          fieldColl.item(i).onkeypress = function (e) { return enterHandler(e); }
+ fieldColl.item(i).onfocus = function () { this.select(); }
+      }
+  }
+  // -->
+  </script>";
+
+echo $newform;
+echo '</form>', "\n";
+if (strlen($bot_fmt) > 0) {
+   include ($bot_fmt);
+}
+else {
+   echo "</body></html>";
+}
+
+function debug_out($text) {
+   global $debug;
+
+   if ($debug == 'N') return;
+   if ($debug !== 'N') {
+      echo "$text<br>";
+   }
+   return;
+}
+
+function build_array($arr) {
+   global $_POST;
+   #var_dump($arr);
+   #var_dump($_POST);
+   # build SQL array insertion string
+   $out="array[";
+   $sub=0;
+   $comma = '';
+   while (isset($_POST[$arr[pb_scr_fieldname1] . "_sub_" . $sub])) {
+      $out = $out .  $comma . "'" 
+      . ereg_replace("'","''",$_POST[$arr[pb_scr_fieldname1] . "_sub_" . $sub]) . "'"
+      . $arr[pb_scr_cast];
+      $sub++;
+      $comma = ",";
+   }
+   $out=$out . "]";
+   #echo "<br> $out";
+   return $out;
+}
+
+function mysplit($text) {
+   #pull characters from $text until an unescaped '"' is found
+   # return string to the left of '"' in [0], rest in [1] (excluding '"')
+   $wk = $text;
+   $out[0] = "";
+   $out[1] = "";
+   $noslash=true;
+   for ($i=0;$i<strlen($text);$i++) {
+      $x = substr($wk,0,1);
+      $wk = substr($wk,1);
+      if ($x == chr(92)) $noslash = !$noslash;
+      if ($x == '"' && $noslash) {
+         $out[1] = $wk;
+         return $out;
+      }
+      if ($x !== chr(92)) $noslash=true;
+      $out[0] = $out[0] . $x;
+   }
+   return $out;
+}
+
+function param_substitute($sql,$params) {
+   global $pass;
+   global $_POST;
+   global $look;
+   global $look2;
+   global $data;
+   #var_dump($_POST);
+
+   #echo "<br> in=$sql";
+   #echo "<br> params=$params";
+   $wk_sql = $sql;
+   $wk_params = ereg_replace(" +"," ",str_replace("\n",' ',str_replace("\r",' ',$params)));
+   #echo "<br> wk_params=$wk_params";
+   $wk_param = explode(' ',$wk_params);
+   #var_dump($wk_param);
+   foreach ($wk_param as $mythis_param) {
+      $mythis_one = explode('=',$mythis_param);
+      #echo "<br> $mythis_param=",$mythis_one[1], "=",$_POST[$mythis_one[1]], "=";
+      if (substr($mythis_one[0],1,4) == "work") {
+         $wk_sql = str_replace($mythis_one[0],$_POST[$mythis_one[1]],$wk_sql);
+         #echo "<br>" . $mythis_param . $mythis_one[0] . "=" . $mythis_one[1]. "=" . $_POST[$mythis_one[1]] . "=>" . $wk_sql;
+         #var_dump($_POST);
+      }
+
+      if (substr($mythis_one[0],1,4) == "data") {
+         $wk_sql = str_replace($mythis_one[0],$data[$mythis_one[1]],$wk_sql);
+      }
+      if (substr($mythis_one[0],1,4) == "lkup") {
+         $wk_sql = str_replace($mythis_one[0],$look2[$mythis_one[1]],$wk_sql);
+      }
+      if (substr($mythis_one[0],1,4) == "look") {
+         $wk_sql = str_replace($mythis_one[0],$look[$mythis_one[1]],$wk_sql);
+      }
+      if (substr($mythis_one[0],1,3) == "var") {
+         $wk_sql = str_replace($mythis_one[0],$mythis_one[1],$wk_sql);
+      }
+   }
+   $wk_sql = str_replace('$pass',$pass,$wk_sql);
+   #echo "<br> out=$wk_sql";
+   return $wk_sql;
+}
+function session_is_registered($x){return isset($_SESSION['$x']);}
+function session_register(){
+        $args = func_get_args();
+        foreach ($args as $key){
+            $_SESSION[$key]=$GLOBALS[$key];
+        }
+    } 
+
+?>
